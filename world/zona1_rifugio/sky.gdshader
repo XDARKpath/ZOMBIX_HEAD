@@ -22,7 +22,8 @@ void sky() {
 	vec2 flat_sun = normalize(LIGHT0_DIRECTION.xz + vec2(0.0001));
 	float toward = dot(normalize(d.xz + vec2(0.0001)), flat_sun) * 0.5 + 0.5;
 	vec3 zenith = vec3(0.18, 0.28, 0.60);
-	vec3 horizon = mix(vec3(0.80, 0.55, 0.52), vec3(0.98, 0.45, 0.16), toward * toward);
+	// Lato opposto al sole freddo (lilla-azzurro), lato del sole arancio: il contrasto caldo/freddo dà profondità.
+	vec3 horizon = mix(vec3(0.62, 0.60, 0.74), vec3(0.98, 0.45, 0.16), toward * toward);
 	vec3 c = mix(horizon, zenith, pow(h, 0.42));
 	// Fascia calda appena sopra l'orizzonte, più forte dietro al sole.
 	c += vec3(1.0, 0.42, 0.12) * exp(-h * 9.0) * (0.25 + 0.55 * toward);
@@ -43,5 +44,6 @@ void sky() {
 	c += vec3(1.0, 0.55, 0.22) * (pow(sun, 12.0) * 0.35 + pow(sun, 900.0) * 4.0);
 	// Sotto l'orizzonte: foschia calda (le montagne la coprono quasi sempre).
 	if (d.y < 0.0) c = mix(horizon, vec3(0.55, 0.45, 0.40), clamp(-d.y * 3.0, 0.0, 1.0));
-	COLOR = c;
+	// Il tonemap filmico (atmosphere.gd) scurisce i toni medi: il cielo resta luminoso come prima.
+	COLOR = c * 1.3;
 }
