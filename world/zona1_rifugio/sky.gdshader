@@ -15,6 +15,9 @@ float fbm(vec2 p) {
 	return v;
 }
 
+// 0 = Zona 1, 1 = Mare di Sabbia (zone2.gd lo sfuma con la posizione del giocatore).
+uniform float desert : hint_range(0.0, 1.0) = 0.0;
+
 void sky() {
 	vec3 d = EYEDIR;
 	float h = max(d.y, 0.0);
@@ -24,6 +27,8 @@ void sky() {
 	vec3 zenith = vec3(0.18, 0.28, 0.60);
 	// Lato opposto al sole freddo (lilla-azzurro), lato del sole arancio: il contrasto caldo/freddo dà profondità.
 	vec3 horizon = mix(vec3(0.62, 0.60, 0.74), vec3(0.98, 0.45, 0.16), toward * toward);
+	horizon = mix(horizon, mix(vec3(0.86, 0.70, 0.52), vec3(1.0, 0.62, 0.30), toward), desert * 0.75);
+	zenith = mix(zenith, vec3(0.22, 0.42, 0.72), desert * 0.6);
 	vec3 c = mix(horizon, zenith, pow(h, 0.42));
 	// Fascia calda appena sopra l'orizzonte, più forte dietro al sole.
 	c += vec3(1.0, 0.42, 0.12) * exp(-h * 9.0) * (0.25 + 0.55 * toward);

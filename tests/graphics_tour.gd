@@ -125,10 +125,13 @@ func _creatures() -> void:
 	p.visible = false
 	p.set_physics_process(false)
 	var row: Array[Node3D] = []
+	seed(4242)
 	for i in 3:
 		var e: Node3D = world._spawn_enemy(spot + Vector3((i - 1) * 1.6, 0, -i * 0.8))
 		row.append(e)
-	for i in 40: await process_frame
+	for i in 4: await physics_frame
+	for e in row: e.set_physics_process(false)
+	for i in 30: await process_frame
 	for e in row:
 		e.set_physics_process(false)
 		e.look_at(spot + Vector3(0, e.global_position.y, 6))
@@ -141,13 +144,15 @@ func _creatures() -> void:
 	# Sangue e lesioni: colpi veri sul corpo.
 	for e in row:
 		if e.has_method("receive_hit"): e.receive_hit("torso", 18.0, Vector3(0, 0, -1), "pistol")
-	for i in 8: await process_frame
-	await _save("16_sangue_e_lesioni", false)
+	for i in 4: await process_frame
+	await RenderingServer.frame_post_draw
+	root.get_texture().get_image().save_png(out.path_join("16_sangue_e_lesioni.png"))
+	print("FOTO 16_sangue_e_lesioni")
 	# Sparo: lampo, fumo, scia e impatto, fotografati due frame dopo.
 	var muzzle := cam.global_position + cam.global_basis * Vector3(0.25, -0.2, -0.8)
 	var forward := -cam.global_basis.z
 	GunFx.fire(world, "assault_rifle", muzzle, [row[1].global_position + Vector3.UP * 1.2], forward, cam.global_basis.x)
-	await process_frame
+	# Il lampo vive 45 ms: si fotografa il primo frame disegnato dopo lo sparo.
 	await process_frame
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(out.path_join("17_sparo.png"))

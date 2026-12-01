@@ -425,9 +425,14 @@ func _die() -> void:
 
 func _blood(at:Vector3) -> void:
 	var particles:=CPUParticles3D.new();get_parent().add_child(particles);particles.global_position=at
-	particles.amount=10;particles.one_shot=true;particles.explosiveness=1;particles.lifetime=0.35
-	particles.direction=Vector3.UP;particles.spread=90;particles.initial_velocity_min=0.6;particles.initial_velocity_max=1.4;particles.gravity=Vector3(0,-8,0)
-	var drop:=SphereMesh.new();drop.radius=0.018;drop.height=0.036;particles.mesh=drop;particles.color=Color("742d22");particles.emitting=true
+	# Spruzzo leggibile a distanza di mischia: più gocce, di misura diversa, rosso pieno che scurisce cadendo.
+	particles.amount=18;particles.one_shot=true;particles.explosiveness=1;particles.lifetime=0.45
+	particles.direction=Vector3.UP;particles.spread=75;particles.initial_velocity_min=0.9;particles.initial_velocity_max=2.4;particles.gravity=Vector3(0,-9,0)
+	particles.scale_amount_min=0.7;particles.scale_amount_max=1.8
+	var fade:=Gradient.new();fade.set_color(0,Color("9a1c14"));fade.set_color(1,Color("4a120d"));particles.color_ramp=fade
+	var drop:=SphereMesh.new();drop.radius=0.022;drop.height=0.044;drop.radial_segments=6;drop.rings=3
+	var wet:=StandardMaterial3D.new();wet.vertex_color_use_as_albedo=true;wet.roughness=0.25;drop.material=wet
+	particles.mesh=drop;particles.emitting=true
 	get_tree().create_timer(1).timeout.connect(particles.queue_free)
 
 ## Una hitbox per parte: [zona, osso, osso della punta, raggio]. Le parti con la punta sono capsule lungo l'osso;
