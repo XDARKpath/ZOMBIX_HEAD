@@ -367,6 +367,8 @@ func _atmosphere(delta: float) -> void:
 	_env.ambient_light_energy = lerpf(_base.energy, 0.62, _desert_k)
 	_env.adjustment_saturation = lerpf(_base.sat, 1.0, _desert_k)
 	if _sun: _sun.light_color = (_base.sun as Color).lerp(Color("ffe6bd"), _desert_k)
+	# Anche il cielo cambia: orizzonte color sabbia e zenit più limpido (sky.gdshader, uniform desert).
+	if _env.sky and _env.sky.sky_material is ShaderMaterial: (_env.sky.sky_material as ShaderMaterial).set_shader_parameter("desert", _desert_k)
 	_dust.emitting = _desert_k > 0.5
 	if _dust.emitting: _dust.global_position = at + Vector3(-14, 1.5, -4)
 
