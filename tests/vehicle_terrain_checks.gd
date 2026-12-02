@@ -111,9 +111,10 @@ func ranger_attitude() -> void:
 		var ahead: Vector3 = Route.nearest_road(at + Route.road_direction(at) * 12.0) + Route.road_direction(at) * 6.0
 		return atan2(-(ahead.x - at.x), -(ahead.z - at.z))
 	var gaps: Array = []; var err: Array = []; var slopes: Array = []
-	var went: float = await drive(Route.nearest_road(Vector3(40, 0, -320)), follow, 300, gaps, err, slopes)
+	# 480 passi: con lo spunto realistico (#fisica-4x4) a gas 0,6 servono ~1,3 s per superare 3 m/s.
+	var went: float = await drive(Route.nearest_road(Vector3(40, 0, -320)), follow, 480, gaps, err, slopes)
 	var bridge: Vector3 = Route.nearest_road(Vector3(2406, 0, -1356))
-	went += await drive(Route.nearest_road(bridge - Route.road_direction(bridge) * 70.0), follow, 300, gaps, err, slopes)
+	went += await drive(Route.nearest_road(bridge - Route.road_direction(bridge) * 70.0), follow, 480, gaps, err, slopes)
 	print("  statale: %.0f m, %d misure; ruota peggiore mediana %.3f p90 %.3f min %.3f; scarto d'inclinazione p90 %.3f rad (pendenza max %.2f)" % [went, gaps.size(), quantile(gaps.map(func(g): return absf(g)), 0.5), quantile(gaps.map(func(g): return absf(g)), 0.9), quantile(gaps, 0.0), quantile(err, 0.9), quantile(slopes, 1.0)])
 	check(went > 80.0 and gaps.size() > 800 and quantile(slopes, 1.0) > 0.05, "4×4 sulla statale: guidato per %.0f m, ponte compreso (pendenza max %.2f rad)" % [went, quantile(slopes, 1.0)])
 	check(quantile(gaps.map(func(g): return absf(g)), 0.9) < 0.08 and quantile(gaps, 0.0) > -0.12, "4×4 sulla statale: ruote a terra (p90 %.3f m, più affondata %.3f m)" % [quantile(gaps.map(func(g): return absf(g)), 0.9), quantile(gaps, 0.0)])
