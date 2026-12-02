@@ -66,6 +66,7 @@ I file `.gltf`/`.glb` nuovi riprendono del vecchio pezzo **solo nome e ingombro*
 | `zx_dungeon/` | moduli della Cripta | `tools/castle_kit` | originale | ✅ | `world/dungeon/dungeon.gd` |
 | `zx_fp/` | braccia, ascia, pala, coltello, arco, gamba, oggetti | pacchetti `ZOMBIX_Braccia_FPS`, `tools/build_fp_knife.py`, `tools/castle_kit` | originale | ✅ | `player/viewmodel/`, `player/item_info.gd` |
 | `zx_infected/` | infetti, boss, NPC | `tools/zx_characters/build_characters.py` | originale | ✅ | `art/survivor_visual.gd`, `enemies/zombie_target.gd`, `bosses/` |
+| `zx_infected/T_Zombie_*.png`, `M_Zombie.tres` | palette, ruvidezza, maschera e sporco degli infetti (2026-12-02); ferita al petto, strappi e varianti nei GLB | scritte da `build_characters.py` (rumore procedurale, nessuna immagine esterna); lembi dagli orli dei cartamodelli GarmentCode (`garment_rags.py`), Mago rifatto a quadrati con QRemeshify | originale | ✅ | `art/survivor_visual.gd`, `art/infected_anatomy.gd` |
 | `zx_logo/` | logo | fatto per il gioco | originale | ✅ | `ui/camp/menu.gd` |
 | `zx_npc/` | armaiolo, gestore, negoziante | pacchetto 0.14 | originale | ✅ | `world/campaign/zx_shops.gd`, `survival_rules.gd` |
 | `zx_player/` | SM_ZX_Player, skin e clip | `ZOMBIX_Batch2`, pacchetto 0.14 | originale | ✅ | `art/survivor_visual.gd`, `ui/camp/` |
