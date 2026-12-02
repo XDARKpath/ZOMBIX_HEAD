@@ -43,10 +43,15 @@ func build(owner_world: Node3D) -> void:
 			weather.ssao_enabled = true
 			weather.ssao_radius = 1.4
 			weather.ssao_intensity = 1.5
+			# Tonemap filmico: col lineare il sole basso bruciava le luci (piazze e sabbia beige piatte).
+			# Il filmico comprime le alte luci e lascia leggere le ombre; l'esposizione compensa la resa più scura.
+			weather.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+			weather.tonemap_exposure = 1.25
+			weather.tonemap_white = 6.0
 			weather.adjustment_enabled = true
 			weather.adjustment_contrast = 1.12
-			# Colori pieni e caldi del tramonto.
-			weather.adjustment_saturation = 1.18
+			# Colori pieni e caldi del tramonto (1,26 e non 1,18: il filmico toglie ~7% di saturazione, misurato).
+			weather.adjustment_saturation = 1.26
 		if child is DirectionalLight3D:
 			sun = child
 			# Sole basso a nord: guardando verso il bosco e la statale si ha il controluce dorato.

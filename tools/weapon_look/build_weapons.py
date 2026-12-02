@@ -2,27 +2,20 @@ import sys, os, math
 sys.path.insert(0, os.path.dirname(__file__))
 import bpy
 from mathutils import Vector, Euler
+from glb_rest import rest_pose
 import kit, weapons2, weapons3  # noqa: F401  (weapons3 registers into weapons2.ASSETS)
 
 
-def rest_pose(path, rest):
-    """The exporter writes each part as the NLA tracks leave it at the current frame (crossbow bolt fired,
-    scale 0.001). Put every moving part back on its pivot: Blender (x, y, z) -> glTF (x, z, -y), no rot/scale."""
-    import json, struct
-    b = open(path, 'rb').read()
-    n = struct.unpack('<I', b[12:16])[0]
-    j = json.loads(b[20:20 + n])
-    for node in j['nodes']:
-        if node['name'] in rest:
-            p = rest[node['name']]
-            node['translation'] = [p.x, p.z, -p.y]
-            node.pop('rotation', None)
-            node.pop('scale', None)
-    js = json.dumps(j, separators=(',', ':')).encode()
-    js += b' ' * (-len(js) % 4)
-    rest_bytes = b[20 + n:]
-    out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + len(rest_bytes)) + struct.pack('<II', len(js), 0x4E4F534A) + js + rest_bytes
-    open(path, 'wb').write(out)
+def bevel(o, width=.0012):
+    """Small chamfer on every hard edge (>50 deg): edges catch the light, the outline stays where it was
+    (the cut is inside the shape, so grips, rests and sight lines in tool_motion.HOLDS do not move)."""
+    m = o.modifiers.new('ZX_Bevel', 'BEVEL')
+    m.width = width
+    m.segments = 1
+    m.limit_method = 'ANGLE'
+    m.angle_limit = math.radians(50)
+    m.use_clamp_overlap = True
+    m.harden_normals = False
 
 
 OUT = sys.argv[sys.argv.index('--') + 1]
@@ -52,6 +45,9 @@ for name in names:
             tr = o.animation_data.nla_tracks.new(); tr.name = aname
             tr.strips.new(aname, 1, act)
             o.location, o.rotation_euler, o.scale = rest, (0, 0, 0), (1, 1, 1)
+    for o in objs:
+        if o.type == 'MESH':
+            bevel(o)
     bpy.ops.object.select_all(action='DESELECT')
     for o in objs: o.select_set(True)
     bpy.ops.export_scene.gltf(filepath=f'{OUT}/{name}.glb', export_format='GLB', use_selection=True, export_yup=True,

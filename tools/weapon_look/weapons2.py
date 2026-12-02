@@ -182,7 +182,7 @@ def sg_pump():
 # ================================================================ sniper (skeletal chassis, big scope)
 def sn_body():
     k = K()
-    A, AD, D, M = 'alu', 'alu_dark', 'gun_black', 'gun_metal'
+    A, AD, D, M = 'alu_dark', 'alu_dark', 'gun_black', 'gun_metal'   # dark anodised: a bright chassis filled the first-person view
     # chassis with lightening cut-outs
     k.cbox((0, .14, .03), (.05, .46, .055), A, ch=.008)
     for i in range(6):
