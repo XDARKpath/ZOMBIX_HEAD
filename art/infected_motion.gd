@@ -25,7 +25,84 @@ static var _rigs := {}          # model id -> {index, parent_basis, rest_basis, 
 static func data() -> Resource:
 	if _data == null and ResourceLoader.exists(DATA_PATH):
 		_data = load(DATA_PATH)
+		# La zoppia specchiata (gamba buona dall'altra parte): metà degli inseguitori la usa, così non zoppicano tutti uguale.
+		if _data.clips.has("Z_Patrol_Walk_Limp") and not _data.clips.has(LIMP_MIRROR):
+			_data.clips[LIMP_MIRROR] = _mirror(_data, "Z_Patrol_Walk_Limp")
 	return _data
+
+
+const LIMP_MIRROR := "Z_Patrol_Walk_Limp_M"
+## Passo per tipo, dal più lento al più veloce: si sceglie la clip che, alla velocità vera, va più vicino a 1×.
+## (I piedi restano fermi a terra solo se clip e corpo vanno alla stessa velocità.)
+const GAITS := {"walk": ["Z_Walk_A", "Z_Patrol_Walk_Limp", "Z_Run"], "walk_b": ["Z_Walk_B", LIMP_MIRROR, "Z_Run"],
+	"limp": ["Z_Patrol_Walk_Limp", "Z_Run"], "tank": ["Z_Tank_Walk", "Z_Tank_Run"]}
+
+
+## Clip specchiata sinistra/destra: stessi fotogrammi, ossa _l e _r scambiate e rotazioni riflesse sul piano YZ
+## (spazio del personaggio, +X a sinistra): (x, y, z, w) -> (x, -y, -z, w), spostamento del bacino x -> -x.
+static func _mirror(d: Resource, src: String) -> Dictionary:
+	var c: Dictionary = d.clips[src].duplicate()
+	var nb: int = d.bones.size()
+	var names: Array = []
+	for b in d.bones: names.append(String(b).to_lower())
+	var twin := PackedInt32Array()
+	for i in nb:
+		var n: String = names[i]
+		var other := n
+		if n.ends_with("_l"): other = n.left(-2) + "_r"
+		elif n.ends_with("_r"): other = n.left(-2) + "_l"
+		var j: int = names.find(other)
+		twin.append(j if j >= 0 else i)
+	var q: PackedFloat32Array = d.clips[src].q
+	var p: PackedFloat32Array = d.clips[src].p
+	var mq := PackedFloat32Array()
+	mq.resize(q.size())
+	var mp := PackedFloat32Array()
+	mp.resize(p.size())
+	for f in int(c.frames) + 1:
+		if (f + 1) * nb * 4 > q.size(): break
+		for b in nb:
+			var s := (f * nb + twin[b]) * 4
+			var o := (f * nb + b) * 4
+			mq[o] = q[s]
+			mq[o + 1] = -q[s + 1]
+			mq[o + 2] = -q[s + 2]
+			mq[o + 3] = q[s + 3]
+		if f * 3 + 2 < p.size():
+			mp[f * 3] = -p[f * 3]
+			mp[f * 3 + 1] = p[f * 3 + 1]
+			mp[f * 3 + 2] = p[f * 3 + 2]
+	c.q = mq
+	c.p = mp
+	return c
+
+
+## Quanto è lunga la gamba di questo modello rispetto a quella per cui sono fatte le clip (bacino a 0,95 m):
+## un boss alto 1,7 volte fa passi 1,7 volte più lunghi, quindi la stessa clip copre più strada.
+static func _leg_scale(v: Node3D, a: Node3D, d: Resource) -> float:
+	var sk: Skeleton3D = v.skeleton
+	var pelvis: int = v.bone_ids.get("pelvis", -1)
+	if pelvis < 0: return 1.0
+	var h: float = (sk.global_transform * sk.get_bone_global_rest(pelvis).origin).y - a.global_position.y
+	return clampf(h / float(d.pelvis_height), 0.5, 3.0)
+
+
+## La clip del passo per questa velocità: quella che va più vicino alla velocità vera; la clip in corso resta finché
+## regge (0,6–1,7×), così non salta avanti e indietro tra due clip al confine.
+static func _gait(d: Resource, options: Array, pace: float, k: float, current: String) -> Array:
+	var best := ""
+	var best_rate := 1.0
+	var best_score := INF
+	for clip in options:
+		if not d.clips.has(clip): continue
+		var r: float = pace / maxf(_clip_speed(d, clip, WALK_SPEED) * k, 0.05)
+		if clip == current and r >= 0.6 and r <= 1.7: return [clip, r]
+		var score := absf(log(r))
+		if score < best_score:
+			best_score = score
+			best = clip
+			best_rate = r
+	return [best, best_rate]
 
 
 ## Attack clip used by an infected for its n-th attack. Shared by zombie_ai (timing) and the visual (pose),
@@ -47,10 +124,22 @@ static func pick_attack(kind: int, id: int, serial: int, crawling: bool) -> Stri
 	return ["Z_Attack_Swipe_R", "Z_Attack_Headbutt", "Z_Attack_Swipe_L"][(id + serial) % 3]
 
 
-## A che velocità è stata fatta una clip del passo (misurata da tools/mixamo/bake_mixamo.gd).
+## Velocità vera delle clip del passo: mediana del piede (delle mani per la striscia) entro 2,5 cm dal suolo, per una
+## gamba da 0,95 m (tests/zombie_anim_checks.gd). Il bake dava la striscia a 0,23 invece di 0,47. Negativo = la clip
+## spinge all'indietro (la zoppia di Mixamo): si suona al contrario e diventa un passo in avanti.
+const MEASURED_SPEED := {"Z_Walk_A": 0.32, "Z_Walk_B": 0.315, "Z_Patrol_Walk_Limp": -0.80, LIMP_MIRROR: -0.80, "Z_Run": 2.77,
+	"Z_Tank_Walk": 1.18, "Z_Tank_Run": 2.23, "Z_Crawl": 0.47}
+
+
+## A che velocità va una clip del passo (sempre positiva; il verso lo dà _clip_dir).
 static func _clip_speed(d: Resource, clip: String, fallback: float) -> float:
+	if MEASURED_SPEED.has(clip): return absf(float(MEASURED_SPEED[clip]))
 	var speed: float = float(d.clips[clip].get("speed", 0.0)) if d.clips.has(clip) else 0.0
 	return speed if speed > 0.15 else fallback
+
+
+static func _clip_dir(clip: String) -> float:
+	return -1.0 if float(MEASURED_SPEED.get(clip, 1.0)) < 0.0 else 1.0
 
 
 ## [length s, hit time s, reach m, lunge speed m/s]
@@ -74,7 +163,19 @@ static func apply(v: Node3D, delta: float) -> void:
 	var rig := _rig(v, d)
 	var st: Dictionary = v.get_meta("zm") if v.has_meta("zm") else {"clip": "", "t": 0.0, "prev": "", "pt": 0.0, "blend": 1.0,
 		"fade": 0.2, "hit": "", "stag": false, "hits": 0, "state": 0, "serial": 0, "scream": 0.0}
-	v.rotation = Vector3.ZERO
+	# Il corpo a volte gira di colpo (si volta verso chi l'ha spinto, il boss si gira per una carica): il modello
+	# gira in ~0,2 s invece che in un fotogramma. Solo grafica: l'IA e le hitbox seguono già il corpo vero.
+	var yaw: float = a.global_rotation.y
+	var turn_rate := 0.0
+	if st.has("yaw"):
+		var dy: float = wrapf(yaw - float(st.yaw), -PI, PI)
+		if absf(dy) > deg_to_rad(20.0): st.yaw_off = float(st.get("yaw_off", 0.0)) - dy
+		elif delta > 0.0: turn_rate = dy / delta
+	st.yaw = yaw
+	# Al massimo ~13° per fotogramma (800°/s), più lento verso la fine: mezzo giro in ~0,3 s.
+	var off: float = float(st.get("yaw_off", 0.0))
+	st.yaw_off = move_toward(off, 0.0, delta * clampf(absf(off) * 10.0, 2.0, deg_to_rad(800.0)))
+	v.rotation = Vector3(0, st.yaw_off, 0)
 	v.position = Vector3.ZERO
 	var pace: float = Vector2(a.velocity.x, a.velocity.z).length()
 	var id: int = a.get("network_id") if a.get("network_id") != null else 0
@@ -88,12 +189,16 @@ static func apply(v: Node3D, delta: float) -> void:
 		st.serial += 1
 	if state == 1 and st.state == 0 and a.get("alert_time") != null and a.alert_time > 0:
 		st.scream = a.alert_time
+	elif state == 1 and st.state == 0 and not a.crawling:
+		# Ti ha sentito (nessun urlo d'allerta): un sussulto, la testa che scatta, poi parte.
+		st.startle = 0.4
 	st.state = state
 	st.scream = maxf(0.0, st.scream - delta)
+	st.startle = maxf(0.0, float(st.get("startle", 0.0)) - delta)
 	var stag: bool = a.stagger > 0.03 and not a.dead and a.kind != 2 and a.kind != 5
 	if stag and not st.stag:
 		st.hits += 1
-		st.hit = "Z_Stagger_Heavy" if a.stagger > 0.4 else HITS[(id + st.hits) % HITS.size()]
+		st.hit = "Z_Stagger_Heavy" if a.stagger > 0.4 else _hit_clip(a)
 	st.stag = stag
 	if a.dead:
 		clip = DEATHS[a.death_style % DEATHS.size()]
@@ -111,10 +216,11 @@ static func apply(v: Node3D, delta: float) -> void:
 		clip = a.reaction_clip()
 		t = a.reaction_clip_time()
 		rate = 0.0
-		fade = 0.06
+		fade = 0.1
 	elif stag:
 		clip = st.hit
-		fade = 0.06
+		# 0,12 s: da una carica a braccia alzate alla clip del colpo, 0,06 s facevano saltare il braccio di ~29° per fotogramma.
+		fade = 0.12
 	elif state == 2:
 		clip = a.attack_clip if a.get("attack_clip") and a.attack_clip != "" else pick_attack(a.kind, id, st.serial, a.crawling)
 		# il boss attacca più lento e pesante: anim_scale allunga la clip
@@ -125,22 +231,23 @@ static func apply(v: Node3D, delta: float) -> void:
 		clip = "Z_Roar" if a.kind == 5 else "Z_Scream"
 	elif a.crawling:
 		clip = "Z_Crawl"
-		rate = clampf(pace / 0.45, 0.15, 1.4)
-	elif pace > 2.2:
-		clip = "Z_Tank_Run" if a.kind in [2, 5] and d.clips.has("Z_Tank_Run") else "Z_Run"
-		rate = clampf(pace / _clip_speed(d, clip, RUN_SPEED), 0.6, 1.5)
-	elif pace > 0.08 and state == 0 and a.kind == 0 and id % 2 == 0 and a.get("patrol") != null and a.patrol.size() > 0:
-		clip = "Z_Patrol_Walk_Limp"                     # walker di pattuglia (zoppica, ~0.75 m/s a rate 1)
-		rate = clampf(pace / 0.75, 0.45, 1.5)
+		rate = clampf(pace / (_clip_speed(d, clip, 0.23) * _k(st, v, a, d)), 0.15, 2.6)
 	elif pace > 0.08:
-		clip = "Z_Walk_A" if id % 2 == 0 else "Z_Walk_B"
-		# Uno su cinque zoppica anche quando ti insegue.
-		if a.kind == 0 and id % 5 == 1:
-			clip = "Z_Patrol_Walk_Limp"
-		if a.kind in [2, 5] and d.clips.has("Z_Tank_Walk"):
-			clip = "Z_Tank_Walk"
-		# La velocità della clip segue il passo vero, così i piedi non scivolano.
-		rate = clampf(pace / _clip_speed(d, clip, WALK_SPEED), 0.35, 1.8)
+		# Il passo: la clip la sceglie la velocità vera (e la gamba di questo modello), la velocità della clip segue
+		# il corpo, così il piede d'appoggio resta fermo a terra. Chi arretra (lo sputatore) cammina all'indietro.
+		var options: Array = GAITS["walk" if id % 2 == 0 else "walk_b"]
+		if a.kind in [2, 5] and d.clips.has("Z_Tank_Walk"): options = GAITS["tank"]
+		elif a.kind == 0 and (id % 5 == 1 or (state == 0 and id % 2 == 0 and a.get("patrol") != null and a.patrol.size() > 0)):
+			options = GAITS["limp"]                  # uno su cinque zoppica sempre, e chi fa la ronda
+		var pick: Array = _gait(d, options, pace, _k(st, v, a, d), st.clip)
+		clip = pick[0]
+		rate = clampf(pick[1], 0.3, 2.4) * _clip_dir(clip)
+		var forward: Vector3 = -a.global_basis.z
+		if Vector2(a.velocity.x, a.velocity.z).normalized().dot(Vector2(forward.x, forward.z)) < -0.3: rate = -rate
+	elif absf(turn_rate) > 0.7 and state != 2:
+		# Girata sul posto: passi brevi invece di ruotare sui piedi fermi.
+		clip = "Z_Tank_Walk" if a.kind in [2, 5] and d.clips.has("Z_Tank_Walk") else ("Z_Walk_A" if id % 2 == 0 else "Z_Walk_B")
+		rate = clampf(absf(turn_rate) * 0.9, 0.6, 1.8)
 	elif state == 0 and id % 4 == 3:
 		clip = "Z_Feed_Kneel"
 	elif a.kind in [2, 5] and d.clips.has("Z_Tank_Idle"):
@@ -155,6 +262,11 @@ static func apply(v: Node3D, delta: float) -> void:
 		st.blend = 0.0 if st.clip != "" else 1.0
 		st.fade = fade
 		st.clip = clip
+		# La dissolvenza parte dalla posa mostrata adesso (anche se era a metà di un'altra dissolvenza),
+		# non dall'inizio della clip vecchia: niente salti quando un colpo interrompe un cambio in corso.
+		if st.has("base_q"):
+			st.from_q = st.base_q
+			st.from_p = st.base_p
 		if rate != 0.0:
 			t = 0.0 if not clip.begins_with("Z_Walk") else fposmod(float(id) * 0.37, 1.0)
 	if rate != 0.0:
@@ -164,17 +276,34 @@ static func apply(v: Node3D, delta: float) -> void:
 	v.set_meta("zm", st)
 	var pose := _sample(d, clip, t)
 	if st.blend < 1.0 and st.prev != "":
-		var old := _sample(d, st.prev, st.pt)
+		var old: Dictionary = {"q": st.from_q, "p": st.from_p} if st.has("from_q") else _sample(d, st.prev, st.pt)
 		var w: float = smoothstep(0.0, 1.0, st.blend)
 		for i in pose.q.size():
 			pose.q[i] = (old.q[i] as Quaternion).slerp(pose.q[i], w)
 		pose.p = (old.p as Vector3).lerp(pose.p, w)
+	st.base_q = (pose.q as Array).duplicate()
+	st.base_p = pose.p
 	_layers(v, a, st, pose, rig, delta, id)
 	_write(v, rig, pose)
 	if a.get("kind") == 2 or (a.get("kind") == 5 and a.get("custom_skin") == ""): _bulk(v)
 	v.skeleton.force_update_all_bone_transforms()
 	if a.dead: _ground_corpse(v, a)
 	_attach(v, a)
+
+
+static func _k(st: Dictionary, v: Node3D, a: Node3D, d: Resource) -> float:
+	if not st.has("k"): st.k = _leg_scale(v, a, d)
+	return float(st.k)
+
+
+## Clip del colpo dalla direzione (hit_dir è nello spazio del modello, +X a sinistra: x < 0 = spinto verso destra,
+## cioè colpito da sinistra; z < 0 = spinto indietro, colpito da davanti). Testa e collo hanno la loro.
+static func _hit_clip(a: Node3D) -> String:
+	var zone := str(a.get("hit_zone"))
+	if zone == "head" or zone == "neck": return "Z_Hit_Head"
+	var dir: Vector3 = a.hit_dir if a.get("hit_dir") != null else Vector3.ZERO
+	if dir.z < 0.0 and absf(dir.z) >= absf(dir.x): return "Z_Hit_Front"
+	return "Z_Hit_L" if dir.x <= 0.0 else "Z_Hit_R"
 
 
 ## Testa staccabile e hitbox seguono lo scheletro.
@@ -240,6 +369,34 @@ static func _layers(v: Node3D, a: Node3D, st: Dictionary, pose: Dictionary, rig:
 		_bend(pose, named, "spine_01", Vector3.RIGHT, 0.10)
 	if _injury == null: _injury = load(INJURY_PATH) if ResourceLoader.exists(INJURY_PATH) else false
 	if _injury: _injury.apply(pose, named, a)
+	# Ti ha sentito: busto che si tira indietro, testa che scatta su, braccia che si aprono, poi parte.
+	var startle: float = float(st.get("startle", 0.0))
+	if startle > 0.0:
+		var e: float = sin(clampf(1.0 - startle / 0.4, 0.0, 1.0) * PI)
+		_bend(pose, named, "spine_03", Vector3.RIGHT, -0.28 * e)
+		_bend(pose, named, "head", Vector3.RIGHT, -0.35 * e)
+		_bend(pose, named, "upperarm_l", Vector3.BACK, 0.3 * e)
+		_bend(pose, named, "upperarm_r", Vector3.BACK, -0.3 * e)
+	# Scavalca (zombie_ai._climb_top): mani avanti sull'ostacolo, busto chino, una gamba che sale.
+	var climbing: bool = a.get("_climb_top") != null and float(a._climb_top) > -1.0e20
+	var climb: float = move_toward(float(st.get("climb", 0.0)), 1.0 if climbing else 0.0, delta * (8.0 if climbing else 4.0))
+	st["climb"] = climb
+	if climb > 0.01:
+		# Le braccia vanno verso una posa (avanti e un po' su), da qualunque clip: girare quella della clip non basta,
+		# nella zoppia il braccio pende di lato e una rotazione attorno a X lo alzava di pochi centimetri.
+		# Direzione misurata sullo scheletro (le braccia a T del modello sono già un po' basse): mani ~0,5 m avanti
+		# e ~0,18 m sopra la spalla.
+		var reach_dir := Vector3(0, 1, 0.6).normalized()
+		for side in ["l", "r"]:
+			var arm: String = "upperarm_" + side
+			if named.has(arm):
+				var from_rest := Vector3(1, 0, 0) if side == "l" else Vector3(-1, 0, 0)     # braccio a T: di lato
+				pose.q[named[arm]] = (pose.q[named[arm]] as Quaternion).slerp(Quaternion(from_rest, reach_dir), climb * 0.9)
+			if named.has("lowerarm_" + side):
+				pose.q[named["lowerarm_" + side]] = (pose.q[named["lowerarm_" + side]] as Quaternion).slerp(Quaternion.IDENTITY, climb * 0.7)
+		_bend(pose, named, "spine_01", Vector3.RIGHT, 0.32 * climb)
+		_bend(pose, named, "thigh_" + ("l" if id % 2 == 0 else "r"), Vector3.RIGHT, -0.9 * climb)
+		_bend(pose, named, "calf_" + ("l" if id % 2 == 0 else "r"), Vector3.RIGHT, 1.1 * climb)
 	var state: int = a.get("state") if a.get("state") != null else 0
 	var world = a.get("world")
 	# Chi è più lontano di 30 m non ha bisogno del resto.
@@ -271,13 +428,24 @@ static func _layers(v: Node3D, a: Node3D, st: Dictionary, pose: Dictionary, rig:
 		_bend(pose, named, "lowerarm_l", Vector3.RIGHT, -reach * 0.25)
 		_bend(pose, named, "lowerarm_r", Vector3.RIGHT, -reach * 0.25)
 	# Attacco: carica all'indietro, poi tutto il peso sul colpo.
+	# Carica e colpo restano anche dopo un'interruzione (colpito durante la carica) e si spengono in ~0,1 s:
+	# prima sparivano in un fotogramma insieme allo stato di attacco.
+	var force: float = 1.35 if heavy else 1.0
+	if not (state == 2 and a.get("attack_hit") != null and a.attack_hit > 0.01):
+		var fade_out: float = exp(-delta * 22.0)
+		st["back"] = float(st.get("back", 0.0)) * fade_out
+		st["throw"] = float(st.get("throw", 0.0)) * fade_out
+		if absf(float(st.back)) + absf(float(st.throw)) > 0.002:
+			_bend(pose, named, "spine_01", Vector3.RIGHT, (-0.1 * float(st.back) + 0.14 * float(st.throw)) * force)
+			_bend(pose, named, "spine_03", Vector3.RIGHT, (-0.15 * float(st.back) + 0.24 * float(st.throw)) * force)
 	if state == 2 and a.get("attack_hit") != null and a.attack_hit > 0.01:
 		var windup: float = clampf(a.attack_clock / a.attack_hit, 0.0, 1.0)
 		var after: float = maxf(0.0, a.attack_clock - a.attack_hit)
 		var spit: bool = str(a.attack_clip) == "Z_Spit"
 		var back: float = sin(windup * PI * 0.5) * exp(-after * 16.0)
 		var throw_in: float = (1.0 - exp(-after * 22.0)) * exp(-after * 3.5)
-		var force: float = 1.35 if heavy else 1.0
+		st["back"] = back
+		st["throw"] = throw_in
 		_bend(pose, named, "spine_01", Vector3.RIGHT, (-0.1 * back + 0.14 * throw_in) * force)
 		_bend(pose, named, "spine_03", Vector3.RIGHT, (-0.15 * back + 0.24 * throw_in) * force)
 		# Colpo a vuoto: la clip è finita ma l'attacco no. Il peso lo porta avanti, testa giù, poi si riprende.
