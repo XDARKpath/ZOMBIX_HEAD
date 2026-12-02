@@ -75,6 +75,13 @@ void fragment() {
 		dune = mix(dune, vec3(0.50, 0.33, 0.17), smoothstep(0.55, 0.85, medium) * 0.45);
 		dune *= 0.93 + ripple * 0.09 + fine * 0.05;
 		albedo = mix(albedo, dune, sand);
+		// Le increspature piegano anche la normale: col sole basso ogni cresta ha il suo lato in ombra.
+		// Si spengono con la distanza, dove sarebbero solo sfarfallio.
+		float phase = (world_pos.x * 0.9 + world_pos.z * 0.42) * 2.4 + fbm(world_pos.xz * 0.16) * 10.0;
+		float slope = cos(phase) * 0.5 * sand * (1.0 - smoothstep(20.0, 80.0, length(VERTEX)));
+		vec3 wn = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+		wn = normalize(wn - vec3(2.16, 0.0, 1.01) * slope * 0.22);
+		NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 	}
 	// Montagne del bordo (alfa del vertice, terrain.gd): roccia a strati e neve in cima.
 	if (rock_amount > 0.001) {

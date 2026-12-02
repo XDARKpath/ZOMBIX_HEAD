@@ -1,6 +1,6 @@
 shader_type spatial;
 // Weapons: env palette albedo + per-cell roughness/metallic (T_Wep_Surface: R rough, G metal, B grain).
-// Grain 0.5 = wood: streaks along grain_axis. Metal stays flat: noise on small faces reads as sparkle. Built by tools/weapon_look.
+// Grain 0.5 = wood: streaks along grain_axis. Every surface gets wide wear patches (no fine noise: it sparkles). Built by tools/weapon_look.
 render_mode diffuse_burley, specular_schlick_ggx;
 
 uniform sampler2D albedo_tex : source_color, filter_nearest, repeat_disable;
@@ -43,6 +43,11 @@ void fragment() {
 		albedo *= mix(0.84, 1.06, streak);
 		rough = clamp(rough + (1.0 - streak) * 0.1, 0.0, 1.0);
 	}
+	// Handling wear, wide patches (5-10 cm) so it never sparkles: polished and slightly darker where it is
+	// rubbed, drier and lighter elsewhere. Metal reads as used, polymer and paint stop looking like flat colour.
+	float wear = noise(local_pos * 14.0 + 3.7) * 0.65 + noise(local_pos * 31.0) * 0.35;
+	albedo *= 0.92 + 0.14 * wear;
+	rough = clamp(rough + (wear - 0.5) * (0.12 + 0.1 * s.g), 0.05, 1.0);
 	ALBEDO = albedo;
 	ROUGHNESS = rough;
 	METALLIC = s.g;
