@@ -50,8 +50,8 @@ func build(owner_world: Node3D) -> void:
 			weather.tonemap_white = 6.0
 			weather.adjustment_enabled = true
 			weather.adjustment_contrast = 1.12
-			# Colori pieni e caldi del tramonto.
-			weather.adjustment_saturation = 1.18
+			# Colori pieni e caldi del tramonto (1,26 e non 1,18: il filmico toglie ~7% di saturazione, misurato).
+			weather.adjustment_saturation = 1.26
 		if child is DirectionalLight3D:
 			sun = child
 			# Sole basso a nord: guardando verso il bosco e la statale si ha il controluce dorato.
