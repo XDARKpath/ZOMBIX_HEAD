@@ -56,14 +56,18 @@ static func _split(mesh_node: MeshInstance3D, skeleton: Skeleton3D, key: String)
 		var v := PackedVector3Array()
 		var n := PackedVector3Array()
 		var uv := PackedVector2Array()
+		var uv2 := PackedVector2Array()
+		var has_uv2: bool = source[Mesh.ARRAY_TEX_UV2] != null
 		for index in head_indices:
 			v.append(rest.affine_inverse() * vertices[index])
 			n.append((rest.basis.inverse() * source[Mesh.ARRAY_NORMAL][index]).normalized())
 			uv.append(source[Mesh.ARRAY_TEX_UV][index])
+			if has_uv2: uv2.append(source[Mesh.ARRAY_TEX_UV2][index])
 		if not v.is_empty():
 			loose_arrays[Mesh.ARRAY_VERTEX] = v
 			loose_arrays[Mesh.ARRAY_NORMAL] = n
 			loose_arrays[Mesh.ARRAY_TEX_UV] = uv
+			if has_uv2: loose_arrays[Mesh.ARRAY_TEX_UV2] = uv2
 			head.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, loose_arrays)
 			head.surface_set_material(head.get_surface_count() - 1, mesh_node.mesh.surface_get_material(surface))
 	cache[key] = [body, head, rest.basis, mesh_node.mesh]
@@ -117,7 +121,7 @@ static func loose(model_name: String) -> MeshInstance3D:
 	_ensure(model_name)
 	if cache.has(model_name):
 		node.mesh = cache[model_name][1]
-		node.material_override = load("res://art/env/materials/M_Env_Palette.tres")
+		node.material_override = load("res://art/zx_infected/M_Zombie.tres")
 	else:
 		# Testa del manichino: sfera originale, nessun modello esterno.
 		var skull := SphereMesh.new()
@@ -281,6 +285,8 @@ static func _piece(mesh_node: MeshInstance3D, skeleton: Skeleton3D, model_name: 
 		var v := PackedVector3Array()
 		var n := PackedVector3Array()
 		var uv := PackedVector2Array()
+		var uv2 := PackedVector2Array()
+		var has_uv2: bool = arrays[Mesh.ARRAY_TEX_UV2] != null
 		for t in owner.size():
 			if owner[t] != inside: continue
 			for j in 3:
@@ -288,14 +294,16 @@ static func _piece(mesh_node: MeshInstance3D, skeleton: Skeleton3D, model_name: 
 				v.append(to_rest * vertices[i])
 				n.append((to_rest.basis * arrays[Mesh.ARRAY_NORMAL][i]).normalized())
 				uv.append(arrays[Mesh.ARRAY_TEX_UV][i])
+				if has_uv2: uv2.append(arrays[Mesh.ARRAY_TEX_UV2][i])
 		if v.is_empty(): continue
 		var loose_arrays: Array = []
 		loose_arrays.resize(Mesh.ARRAY_MAX)
 		loose_arrays[Mesh.ARRAY_VERTEX] = v
 		loose_arrays[Mesh.ARRAY_NORMAL] = n
 		loose_arrays[Mesh.ARRAY_TEX_UV] = uv
+		if has_uv2: loose_arrays[Mesh.ARRAY_TEX_UV2] = uv2
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, loose_arrays)
-		mesh.surface_set_material(mesh.get_surface_count() - 1, load("res://art/env/materials/M_Env_Palette.tres"))
+		mesh.surface_set_material(mesh.get_surface_count() - 1, load("res://art/zx_infected/M_Zombie.tres"))
 		_close(cap, arrays, _rim(vertices, indices, owner, inside, -1), toward_body, -1, to_rest)
 	var lid := _cap_mesh(cap)
 	if lid and mesh.get_surface_count() > 0:

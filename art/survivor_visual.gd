@@ -30,7 +30,8 @@ func configure(model_name: String, owner_actor: Node3D, is_zombie: bool = false)
 		# Infetti, boss e NPC generati dai batch ZOMBIX (art/zx_infected, scheletro da 65 ossa).
 		model = load(model_name).instantiate()
 		add_child(model)
-		_palette(model)
+		var infected := model_name.get_file().begins_with("ZMB_") or model_name.get_file().begins_with("BOSS_")
+		_palette(model, infected)
 		skeleton = _find_skeleton(model)
 		# La Matriarca del Mago è una scultura senza ossa: si muove da sola in zombie_target.gd.
 		if skeleton == null: return
@@ -39,9 +40,9 @@ func configure(model_name: String, owner_actor: Node3D, is_zombie: bool = false)
 		if is_zombie:
 			# La testa diventa un pezzo separato: si stacca col colpo caricato al collo.
 			head_piece = preload("res://art/infected_anatomy.gd").prepare(self, model_name)
-			_palette(self)
+			_palette(self, infected)
 			# Il bruto nasce senza spalle e senza la parte alta delle braccia.
-			if model_name.contains("ZMB_Tank"): preload("res://art/limb_patch.gd").apply(skeleton, Color("5f7f4e"), 0.075)
+			if model_name.contains("ZMB_Tank"): preload("res://art/limb_patch.gd").apply(skeleton, Color("7c807b"), 0.075)
 		_pose(0)
 		return
 	if model_name.begins_with("ZX_SKIN_"):
@@ -80,9 +81,10 @@ func configure(model_name: String, owner_actor: Node3D, is_zombie: bool = false)
 		axe.scale = Vector3.ONE * 0.8
 	_pose(0)
 
-static func _palette(node: Node) -> void:
-	# Un solo materiale palette (filtro nearest) per tutti i modelli dei batch.
-	var mat: Material = load("res://art/env/materials/M_Env_Palette.tres")
+static func _palette(node: Node, infected: bool = false) -> void:
+	# Un solo materiale palette (filtro nearest) per tutti i modelli dei batch. Infetti e boss hanno il loro:
+	# stessa palette più le tinte nuove, carne e sangue lucidi, sporco su UV2 (art/zx_infected/M_Zombie.tres).
+	var mat: Material = load("res://art/zx_infected/M_Zombie.tres" if infected else "res://art/env/materials/M_Env_Palette.tres")
 	for mesh in node.find_children("*", "MeshInstance3D", true, false):
 		mesh.material_override = mat
 
