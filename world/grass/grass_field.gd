@@ -29,21 +29,23 @@ const LAYERS := [
 	# L'erba è fatta qui (blade_clump): cespi di fili affusolati e curvi, niente modelli già pronti.
 	# blades = fili per cespo, segments = snodi del filo, width = larghezza alla base (m), curve = quanto si piega,
 	# dryness = quanto è secco lo strato (grass_real.gdshader).
-	{"look": "blades", "rows": 120, "spacing": 0.4, "height": 0.72, "band": Vector2(0.0, 1.0), "keep": 1.0, "seed": 0.0, "blades": 14, "segments": 4, "width": 0.028, "curve": 0.35, "dryness": 0.3, "spread": 0.16},
-	{"look": "blades", "rows": 80, "spacing": 0.58, "height": 0.92, "band": Vector2(0.42, 1.0), "keep": 1.0, "seed": 0.17, "blades": 9, "segments": 5, "width": 0.022, "curve": 0.55, "dryness": 0.72, "spread": 0.18},
-	{"look": "blades", "rows": 80, "spacing": 0.5, "height": 0.26, "band": Vector2(0.0, 1.0), "keep": 1.0, "seed": 0.31, "blades": 12, "segments": 3, "width": 0.026, "curve": 0.25, "dryness": 0.2, "spread": 0.22},
-	# Paglia bassa a macchie: il prato secco del tardo pomeriggio.
-	{"look": "blades", "rows": 64, "spacing": 0.8, "height": 0.34, "band": Vector2(0.5, 1.0), "keep": 1.0, "seed": 0.71, "blades": 9, "segments": 3, "width": 0.025, "curve": 0.45, "dryness": 0.88, "spread": 0.18},
+	# Erba da sottobosco (richiesta 2026-12-03): bassa, verde scura, poca paglia. Prima 0,72-0,92 m e color paglia.
+	{"look": "blades", "rows": 120, "spacing": 0.4, "height": 0.4, "band": Vector2(0.0, 1.0), "keep": 1.0, "seed": 0.0, "blades": 16, "segments": 4, "width": 0.034, "curve": 0.35, "dryness": 0.12, "spread": 0.2},
+	{"look": "blades", "rows": 80, "spacing": 0.58, "height": 0.52, "band": Vector2(0.42, 1.0), "keep": 1.0, "seed": 0.17, "blades": 9, "segments": 4, "width": 0.022, "curve": 0.5, "dryness": 0.3, "spread": 0.18},
+	{"look": "blades", "rows": 80, "spacing": 0.5, "height": 0.24, "band": Vector2(0.0, 1.0), "keep": 1.0, "seed": 0.31, "blades": 12, "segments": 3, "width": 0.034, "curve": 0.25, "dryness": 0.05, "spread": 0.22},
+	# Qualche macchia più secca, rada: il resto del prato resta verde.
+	{"look": "blades", "rows": 64, "spacing": 0.8, "height": 0.28, "band": Vector2(0.62, 1.0), "keep": 1.0, "seed": 0.71, "blades": 9, "segments": 3, "width": 0.025, "curve": 0.45, "dryness": 0.55, "spread": 0.18},
 	# Sottobosco rado, ognuno nelle sue macchie (offset): felci e piante a foglia larga, in toni oliva.
 	{"mesh": "Fern_1", "rows": 40, "spacing": 1.5, "height": 0.4, "keep": 0.1, "color": Color(0.28, 0.32, 0.15), "seed": 0.23, "offset": 37.0, "lean": 0.08},
 	{"mesh": "Plant_1_Big", "rows": 36, "spacing": 1.7, "height": 0.55, "keep": 0.07, "color": Color(0.32, 0.35, 0.16), "seed": 0.41, "offset": 81.0, "lean": 0.08},
 	# Piccoli cespugli a gruppetti (il modello è rosso: qui prende il verde del prato). Non fermano chi cammina.
 	{"look": "bush", "mesh": "Bush_Common", "rows": 30, "spacing": 2.4, "height": 0.7, "keep": 0.07, "color": Color(0.26, 0.30, 0.14), "seed": 0.63, "offset": 211.0, "lean": 0.05, "stiff": 0.3},
 	# Fiori CC0: foglie spente come il prato (dull_mesh), petali di un colore fisso per specie. Pochi, a macchie.
-	{"look": "flower", "mesh": "Flower_3_Group", "rows": 64, "spacing": 0.9, "height": 0.62, "keep": 0.6, "seed": 0.89, "lean": 0.1, "petal": Color(1.0, 0.94, 0.28)},
-	{"look": "flower", "mesh": "Flower_4_Single", "rows": 44, "spacing": 1.3, "height": 0.42, "keep": 0.3, "seed": 0.47, "offset": 150.0, "lean": 0.1, "petal": Color(1.0, 0.86, 0.22)},
-	# Prato lontano: cespi da quattro fili interi fino a 47 m, vuoti vicino a te dove ci sono quelli veri. Senza, l'erba finiva a 20 m.
-	{"look": "blades", "rows": 104, "spacing": 0.95, "height": 0.7, "keep": 1.0, "seed": 0.07, "inner": 15.0, "lean": 0.15, "blades": 5, "segments": 2, "width": 0.05, "curve": 0.3, "dryness": 0.45, "spread": 0.3},
+	{"look": "flower", "mesh": "Flower_3_Group", "rows": 64, "spacing": 0.9, "height": 0.36, "keep": 0.08, "seed": 0.89, "lean": 0.1, "petal": Color(1.0, 0.94, 0.28)},
+	{"look": "flower", "mesh": "Flower_4_Single", "rows": 44, "spacing": 1.3, "height": 0.3, "keep": 0.05, "seed": 0.47, "offset": 150.0, "lean": 0.1, "petal": Color(1.0, 0.86, 0.22)},
+	# Prato lontano: cespi radi fino a ~70 m (preset Alta), vuoti vicino a te dove ci sono quelli veri. Prima finiva a 43 m
+	# e dall'alto il prato era un disco attorno al giocatore; oltre, il terreno ha lo stesso verde (ground.gdshader).
+	{"look": "blades", "rows": 130, "spacing": 1.3, "height": 0.36, "keep": 1.0, "seed": 0.07, "inner": 15.0, "lean": 0.15, "blades": 4, "segments": 2, "width": 0.06, "curve": 0.3, "dryness": 0.2, "spread": 0.4},
 ]
 # VEGETAZIONE (basso, medio, alto, ultra): moltiplica le righe di ogni strato.
 const QUALITY_SCALE := [0.55, 0.75, 0.9, 1.2]
@@ -192,7 +194,7 @@ func _particles(p: ShaderMaterial, mesh: Mesh) -> GPUParticles3D:
 	view.process_material = p
 	view.draw_pass_1 = mesh
 	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	view.visibility_aabb = AABB(Vector3(-55, -40, -55), Vector3(110, 120, 110))
+	view.visibility_aabb = AABB(Vector3(-90, -40, -90), Vector3(180, 120, 180))
 	add_child(view)
 	return view
 

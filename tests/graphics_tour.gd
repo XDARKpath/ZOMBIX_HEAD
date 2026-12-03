@@ -54,6 +54,8 @@ func _run() -> void:
 	await _shot("05_rifugio_ombre", Vector3(5, 1.7, -30), Vector3(5, 2, -46))
 	await _shot("06_asfalto_bivio", Vector3(6, 1.8, -96), Vector3(7, 0.5, -150))
 	await _shot("07_erba_ramo_bosco", Vector3(-22, 1.7, -66), Vector3(-58, 1, -88))
+	await _shot("07b_prato_dall_alto", Vector3(-20, 7, -60), Vector3(-60, 0, -105))
+	await _shot("07c_bosco_a_terra", Vector3(-110, 1.7, -190), Vector3(-150, 1.2, -215))
 	await _shot("08_alberi_pista_rocca", Vector3(-160, 1.7, -222), Vector3(-205, 1, -242))
 	await _shot("09_lago_e_pontile", Vector3(-4, 2.2, 4), Vector3(8, 0, 30))
 	await _shot("10_rocca_esterno", tower.to_global(Vector3(2, 0.7, 17)), tower.to_global(Vector3(0, 1.5, 0)))
