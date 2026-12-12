@@ -70,6 +70,7 @@ func build_village(owner_world: Node3D) -> void:
 	world = owner_world
 	name = "BorgoCenere"
 	rng.seed = 20261106
+	medieval = true                   # case a graticcio, ardesia, lanterne e carri (borgo_build.gd MEDIEVAL)
 	nav = NavigationRegion3D.new()
 	nav.name = "BorgoNav"
 	add_child(nav)
@@ -85,8 +86,10 @@ func build_village(owner_world: Node3D) -> void:
 	_refugee_camp()
 	_farm()
 	_checkpoint()
+	if medieval: asset(geo, "Prop_Water_Tower_01", Vector3(100, 0, 14), 0.3, true)   # torre dell'acqua all'ingresso, fuori dalla via
 	_woods()
 	Dettagli.dress(self)          # scritte, bidoni, cassonetti, auto parcheggiate, cartacce, targhe, luci
+	if medieval: _slabs()
 	_flush_multimesh()
 	_road_signs()
 	fit_ranges(geo)
@@ -124,14 +127,44 @@ func _ground() -> void:
 		var length := STREET_LEN if key != "E" else 72.0
 		var mid := Vector3(d.x, 0, d.y) * (PLAZA + length * 0.5)
 		var size := Vector3(length if d.x != 0 else STREET * 2, 0.05, length if d.y != 0 else STREET * 2)
-		box(geo, mid + Vector3(0, 0.0, 0), size, Color("5b5a4b"), false)
+		box(geo, mid + Vector3(0, 0.0, 0), size, Color("4f4437") if medieval else Color("5b5a4b"), false)
 		var verge := size + (Vector3(0, 0, 2.6) if d.x != 0 else Vector3(2.6, 0, 0))
-		box(geo, mid + Vector3(0, -0.012, 0), verge, Color("4a4a39"), false)
+		box(geo, mid + Vector3(0, -0.012, 0), verge, Color("43392e") if medieval else Color("4a4a39"), false)
 		# solchi delle ruote
 		for side in [-1.3, 1.3]:
 			var off = Vector3(d.y, 0, d.x) * side
-			box(geo, mid + off + Vector3(0, 0.03, 0), Vector3(size.x if d.x != 0 else 0.5, 0.01, size.z if d.y != 0 else 0.5), Color("4f4d40"), false)
+			box(geo, mid + off + Vector3(0, 0.03, 0), Vector3(size.x if d.x != 0 else 0.5, 0.01, size.z if d.y != 0 else 0.5), Color("473d31") if medieval else Color("4f4d40"), false)
 	# niente viottolo dalla fine della via S: la statale ora passa lontana, dalla via S si esce sulla vecchia pista
+
+
+## Lastre di pietra in rilievo sulla terra delle vie e della piazza, a file larghe e con i vuoti (come un selciato consumato).
+## Un generatore suo: la pianta del borgo non cambia. Niente collisione: sporgono 5 cm.
+func _slabs() -> void:
+	var r := RandomNumberGenerator.new()
+	r.seed = 20261124
+	var put := func(at: Vector3, yaw: float) -> void:
+		var file := BK + "SM_Prop_Path_Slab_0%d.glb" % r.randi_range(1, 3)
+		if not mm_rows.has(file): mm_rows[file] = []
+		mm_rows[file].append(Transform3D(Basis(Vector3.UP, yaw + r.randf_range(-0.35, 0.35)).scaled(Vector3.ONE * r.randf_range(0.95, 1.4)), at + Vector3(0, 0.07, 0)))
+	for key in DIRS:
+		var d: Vector2 = DIRS[key]
+		var dir := Vector3(d.x, 0, d.y)
+		var side := Vector3(-d.y, 0, d.x)
+		var t := PLAZA + 0.4
+		while t < PLAZA + (STREET_LEN if key != "E" else 72.0):
+			var u := -2.4
+			while u < 2.4:
+				if r.randf() < 0.62: put.call(dir * (t + r.randf_range(-0.12, 0.12)) + side * (u + r.randf_range(-0.15, 0.15)), atan2(side.x, side.z))
+				u += r.randf_range(0.75, 0.95)
+			t += r.randf_range(0.62, 0.8)
+	var x := -PLAZA + 3.0
+	while x < PLAZA - 3.0:
+		var z := -PLAZA + 3.0
+		while z < PLAZA - 3.0:
+			var at := Vector3(x + r.randf_range(-0.15, 0.15), 0, z + r.randf_range(-0.15, 0.15))
+			if at.length() > 3.4 and r.randf() < 0.58: put.call(at, r.randf_range(0, PI))
+			z += r.randf_range(0.7, 0.9)
+		x += r.randf_range(0.75, 0.9)
 
 
 func _plaza() -> void:
@@ -148,8 +181,9 @@ func _plaza() -> void:
 			var c := Color("565349").lerp(Color("45443b"), rng.randf())
 			if rng.randf() < 0.06:
 				c = Color("3a3a32")
+			if medieval: c = Color("54493c").lerp(Color("483e33"), c.r * 2.0 - 0.5)     # terra battuta: le lastre sono vere (_slabs)
 			st.set_color(c)
-			var g := 0.04
+			var g := 0.0 if medieval else 0.04          # medievale: terra unica, senza la griglia dei quadrotti
 			var y := 0.06 + rng.randf_range(0.0, 0.012)
 			for v in [Vector3(x + g, y, z + g), Vector3(x + tile - g, y, z + g), Vector3(x + g, y, z + tile - g),
 					Vector3(x + tile - g, y, z + g), Vector3(x + tile - g, y, z + tile - g), Vector3(x + g, y, z + tile - g)]:
@@ -161,6 +195,7 @@ func _plaza() -> void:
 	paving.mesh = st.commit()
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
+	mat.vertex_color_is_srgb = medieval              # la terra ha i colori scelti a occhio (sRGB), come le vie di terrain.gd
 	mat.roughness = 0.95
 	paving.material_override = mat
 	p.add_child(paving)
@@ -492,12 +527,18 @@ func _shop(at: Vector3, yaw: float, title: String, index: int) -> void:
 			asset(h, "Bld_Metal_Door_01", Vector3(-6 + i * 3 + 2.88, 0, 4.5), -PI / 2, true)   # anta aperta contro lo stipite
 		else:
 			asset(h, piece, Vector3(-6 + i * 3, 0, 4.5), 0, true, Vector3(1, hs, 1))
-	_flat_roof(h, 4, 3 * hs, true)
-	asset(h, "Bld_Exterior_Shade_01", Vector3(-1.5, 2.75, 4.75), 0, false, Vector3(1.3, 0.7, 1))
-	asset(h, "Bld_Exterior_Shade_01", Vector3(3.0, 2.75, 4.75), 0, false, Vector3(1.3, 0.7, 1))
+	if medieval:
+		_upper(h, 4, 3 * hs, 1)                # bottega di pietra con l'abitazione a graticcio sopra, senza tende
+		_roof(h, 4, 3 * hs + UPPER + 0.05)
+		_ridge_perches(h, 4, 3 * hs + UPPER + 0.05, true)
+	else:
+		_flat_roof(h, 4, 3 * hs, true)
+		asset(h, "Bld_Exterior_Shade_01", Vector3(-1.5, 2.75, 4.75), 0, false, Vector3(1.3, 0.7, 1))
+		asset(h, "Bld_Exterior_Shade_01", Vector3(3.0, 2.75, 4.75), 0, false, Vector3(1.3, 0.7, 1))
 	# frontone finto sopra la gronda: la sagoma dice "negozio" anche da lontano (4 forme, una per coppia di negozi)
-	asset(h, "Bld_Shop_Front_%02d" % (index % 4 + 1), Vector3(0, 3 * hs, 4.5), 0, true)
-	signboard(h, Vector3(0, 3 * hs + 0.42, 4.88), title, 6.5)
+	if not medieval: asset(h, "Bld_Shop_Front_%02d" % (index % 4 + 1), Vector3(0, 3 * hs, 4.5), 0, true)
+	if medieval: signboard(h, Vector3(-1.5, 2.95, 4.9), title, 3.0)       # sopra la porta, sulla pietra
+	else: signboard(h, Vector3(0, 3 * hs + 0.42, 4.88), title, 6.5)
 	_entry_ramp(h, 2.4, -1.5, WALK_TOP, 4.75, 3.9)        # dal marciapiede (_sidewalks) giù al pavimento
 	h.set_meta("door_x", -1.5)
 	_boarded(h, 4, 1)

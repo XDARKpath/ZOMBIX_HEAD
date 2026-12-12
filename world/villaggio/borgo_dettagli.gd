@@ -28,7 +28,7 @@ static func dress(v: Node3D) -> void:
 	for h in houses:
 		doors.append(h.position + h.basis * Vector3(float(h.get_meta("door_x")), 0, 4.5))
 	for child in v.geo.get_children():
-		if "Wreck" in child.scene_file_path: cars.append((child as Node3D).position)
+		if "Wreck" in child.scene_file_path or "Cart" in child.scene_file_path: cars.append((child as Node3D).position)
 	var lights := 0
 	for h in houses:
 		lights += _house(v, h, houses, rng, lights < MAX_LIGHTS)
@@ -42,7 +42,7 @@ static func _house(v: Node3D, h: Node3D, others: Array, rng: RandomNumberGenerat
 	if not ((h.get_child(0) as MeshInstance3D) and (h.get_child(0) as MeshInstance3D).mesh is BoxMesh):
 		return 0                             # negozio della piazza: ha già insegna, tenda e vetrina
 	var half := _half(h) - 0.25
-	var burnt := not (_has_scene(h, "Bld_Roof_01") or _has_scene(h, "Roof_Flat"))      # casa bruciata: restano le capriate
+	var burnt := not (_has_scene(h, "Bld_Roof_01") or _has_scene(h, "Roof_Steep_01") or _has_scene(h, "Roof_Flat"))      # casa bruciata: restano le capriate
 	var side := -1.0 if rng.randf() < 0.5 else 1.0
 	if rng.randf() < 0.4:
 		var tag := Label3D.new()
@@ -90,6 +90,9 @@ static func _bin(v: Node3D, parent: Node3D, at: Vector3, rng: RandomNumberGenera
 	g.position = at
 	g.rotation.y = rng.randf_range(-0.4, 0.4)
 	var color: Color = [Color("3d5a3a"), Color("4a4f4c"), Color("6b5a2e")][rng.randi_range(0, 2)]
+	if v.medieval:
+		v.asset(g, "Prop_Barrel_Wood_01", Vector3.ZERO, 0, true)          # botte al posto del bidone
+		return g
 	v.box(g, Vector3(0, 0.5, 0), Vector3(0.62, 1.0, 0.7), color, true)
 	v.box(g, Vector3(0, 1.03, 0.02), Vector3(0.66, 0.06, 0.76), color.darkened(0.25), false)
 	return g
@@ -103,6 +106,12 @@ static func _dumpster(v: Node3D, at: Vector3, yaw: float, rng: RandomNumberGener
 	g.position = at
 	g.rotation.y = yaw
 	var color: Color = [Color("2f4a3a"), Color("51544e"), Color("6a3b2b")][rng.randi_range(0, 2)]
+	if v.medieval:
+		# catasta di legna, fieno e botti al posto del cassonetto
+		v.asset(g, "Prop_Woodstack_01", Vector3(0, 0, 0), PI / 2, true, Vector3(0.9, 1, 0.45))
+		v.asset(g, "Prop_Hay_Bale_01", Vector3(-0.5, 0, 0.8), rng.randf_range(-0.3, 0.3), true)
+		v.asset(g, "Prop_Barrel_Wood_01", Vector3(0.7, 0, 0.8), 0, true)
+		return
 	v.box(g, Vector3(0, 0.62, 0), Vector3(1.9, 1.15, 1.15), color, true)
 	v.box(g, Vector3(-0.48, 1.23, 0), Vector3(0.94, 0.05, 1.2), color.darkened(0.3), false)
 	var lid: Node3D = v.box(g, Vector3(0.48, 1.55, -0.55), Vector3(0.94, 0.05, 0.7), color.darkened(0.3), false)
@@ -226,12 +235,12 @@ static func _street_sign(v: Node3D, key: String) -> void:
 	g.name = "TargaVia"
 	g.position = dir * (v.PLAZA + 10.5) + side_v * 5.2
 	g.rotation.y = atan2(dir.x, dir.z)          # la targa sta di traverso: si legge dalla piazza e da chi arriva
-	v.box(g, Vector3(0, 1.3, 0), Vector3(0.07, 2.6, 0.07), Color("3e4644"), true)
+	v.box(g, Vector3(0, 1.3, 0), Vector3(0.1 if v.medieval else 0.07, 2.6, 0.1 if v.medieval else 0.07), Color("4d3f2d") if v.medieval else Color("3e4644"), true)
 	var plate := Node3D.new()
 	g.add_child(plate)
 	plate.position = Vector3(0, 2.45, 0)
-	v.box(plate, Vector3.ZERO, Vector3(1.5, 0.36, 0.04), Color("262626"), false)
-	v.box(plate, Vector3.ZERO, Vector3(1.42, 0.3, 0.05), Color("e6e2d6"), false)
+	v.box(plate, Vector3.ZERO, Vector3(1.5, 0.36, 0.04), Color("4d3f2d") if v.medieval else Color("262626"), false)
+	v.box(plate, Vector3.ZERO, Vector3(1.42, 0.3, 0.05), Color("b89a6a") if v.medieval else Color("e6e2d6"), false)
 	for f in [1.0, -1.0]:
 		var label := Label3D.new()
 		plate.add_child(label)

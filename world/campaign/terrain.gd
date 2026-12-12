@@ -467,6 +467,7 @@ func _side_roads() -> void:
 	# staccate. Niente sponde di ghiaia: il prato arriva al ciglio.
 	var asphalt := {}
 	var main_like := {}
+	var dirt := {}
 	var paths:Array=RoadNet.paths()
 	for index in paths.size():
 		# Il ramo parte dal bordo della statale, non dal centro: niente triangolo
@@ -492,8 +493,17 @@ func _side_roads() -> void:
 			widths.append(w)
 		var drop:=0.004*float(index%4)
 		if index>=RoadNet.VILLAGE_ROADS:
-			# Vie del Borgo: stesso asfalto, stessi colori e stessa mezzeria della statale (da dopo il suo ciglio).
-			_road_strip(main_like,points,RoadNet.WIDTH*0.5,0.045-drop,Color("3b3b35"),Color("4e4c44"),0.0,widths)
+			# Vie del Borgo: dalla statale fino al paese asfalto come la statale; dentro il borgo (medievale)
+			# terra battuta (le lastre di pietra in rilievo le mette villaggio.gd). I tratti si toccano in un punto: niente buchi al cambio.
+			var cut:=points.size()
+			for i in points.size():
+				if Village.reach(points[i].x,points[i].z)<Village.FLAT:cut=i;break
+			var outside:Array=points.slice(0,mini(cut+1,points.size()))
+			var paved:Array=points.slice(maxi(cut-1,0))
+			if outside.size()>=2 and cut>0:
+				_road_strip(main_like,outside,RoadNet.WIDTH*0.5,0.045-drop,Color("3b3b35"),Color("4e4c44"),0.0,widths.slice(0,outside.size()))
+			if paved.size()>=2 and cut<points.size():
+				_road_strip(dirt,paved,RoadNet.WIDTH*0.5,0.045-drop,Color("54493c"),Color("483e33"),0.0,widths.slice(maxi(cut-1,0)))
 			continue
 		_road_strip(asphalt,points,RoadNet.WIDTH*0.5,0.045-drop,Color("41413a"),Color("545249"),0.0,widths)
 	_reserved_sites()
@@ -502,6 +512,9 @@ func _side_roads() -> void:
 	side_material.set_shader_parameter("crack_amount",1.4)
 	_commit(asphalt,side_material)
 	_commit(main_like,road_material)
+	var mud:=StandardMaterial3D.new();mud.vertex_color_use_as_albedo=true;mud.vertex_color_is_srgb=true;mud.roughness=1.0
+	_commit(dirt,mud)
+
 
 func _reserved_sites() -> void:
 	# Niente piazzali disegnati: la terra battuta della piazza la dipinge la maschera dell'erba (grass_field.gd), dal bordo irregolare.
