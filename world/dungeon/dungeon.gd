@@ -634,6 +634,10 @@ func _environment() -> void:
 	env.fog_density = 0.018
 	env.glow_enabled = true
 	env.glow_intensity = 0.6
+	env.ssao_radius = 1.2
+	env.ssao_intensity = 2.6
+	env.ssao_light_affect = 0.4
+	env.ssao_enabled = world.has_method("interior_ao") and world.interior_ao()
 
 
 func _boss_ui() -> void:

@@ -662,6 +662,11 @@ func _environment() -> void:
 	env_lower.fog_density = 0.016
 	env_lower.glow_enabled = true
 	env_lower.glow_intensity = 0.6
+	# Occlusione ambientale stretta: incastri di pietra, panche e sbarre leggono come volumi (preset in fase3.gd).
+	env_lower.ssao_radius = 1.2
+	env_lower.ssao_intensity = 2.6
+	env_lower.ssao_light_affect = 0.4   # qui illuminano torce e candele, non la luce ambiente
+	env_lower.ssao_enabled = world.has_method("interior_ao") and world.interior_ao()
 	env_upper = env_lower.duplicate()
 	env_upper.ambient_light_color = Color(0.5, 0.42, 0.34)
 	env_upper.ambient_light_energy = 0.7

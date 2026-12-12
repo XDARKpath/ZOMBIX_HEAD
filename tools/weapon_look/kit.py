@@ -113,6 +113,14 @@ WORN = {'gun_black': 'gun_black_worn', 'gun_blued': 'gun_blued_worn', 'gun_grey'
         'gun_slate': 'gun_grey_worn', 'gun_dark': 'gun_dark_worn', 'gun_wood': 'wood_worn', 'gun_wood_dark': 'gun_wood'}
 
 
+ROUND = 1.5   # weapon look 2026-11-30: round parts get 50% more sides (8 -> 12), small pins and screws stay as they are
+
+
+def round_n(n, r):
+    """More sides on anything round and big enough to see: barrels, tubes, scopes, cylinders."""
+    return int(round(n * ROUND / 2)) * 2 if n >= 8 and r >= .008 else n
+
+
 def worn(col):
     return WORN.get(col, col)
 
@@ -238,6 +246,7 @@ class K(MB):
         return self
 
     def cyl(self, p0, p1, r, col, n=8, r1=None, cap=True, cap_col=None, rot=0.0):
+        n = round_n(n, r)
         p0, p1 = Vector(p0), Vector(p1)
         ax = (p1 - p0).normalized()
         ref = Vector((0, 0, 1)) if abs(ax.z) < .9 else Vector((0, 1, 0))
@@ -259,6 +268,7 @@ class K(MB):
 
     def lathe(self, prof, col, n=8, axis='z', cols=None, cap0=True, cap1=True):
         """prof: [(radius, height)] along the axis; revolved n-gon rings."""
+        n = round_n(n, max(r for r, _ in prof))
         rings = []
         for r, h in prof:
             ring = []

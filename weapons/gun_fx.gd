@@ -31,7 +31,18 @@ static func _lit(color: Color, alpha: float = 1.0) -> StandardMaterial3D:
 
 
 static func _life(node: Node, seconds: float) -> void:
-	node.get_tree().create_timer(seconds).timeout.connect(func() -> void: if is_instance_valid(node): node.queue_free())
+	# Sotto ~22 FPS un timer da 45 ms scadeva prima del primo disegno e il lampo non si vedeva mai:
+	# l'effetto resta comunque per due frame di processo, cioè almeno un frame a schermo.
+	var born := Engine.get_process_frames()
+	node.get_tree().create_timer(seconds).timeout.connect(func() -> void: _free_after(node, born))
+
+
+static func _free_after(node: Node, born: int) -> void:
+	if not is_instance_valid(node): return
+	if Engine.get_process_frames() - born < 2:
+		node.get_tree().process_frame.connect(func() -> void: _free_after(node, born), CONNECT_ONE_SHOT)
+	else:
+		node.queue_free()
 
 
 static func _flash(parent: Node, at: Vector3, raw_size: float, color: Color, raw_energy: float) -> void:

@@ -52,8 +52,9 @@ void fragment() {
 			float bare = 1.0 - texture(grass_mask, muv).g;
 			// Sotto il prato il suolo ha i colori dell'erba (fresca nelle conche, secca a chiazze): da lontano il prato continua.
 			// Oliva e paglia come i ciuffi (grass_lowpoly.gdshader), non verde prato all'inglese.
-			vec3 meadow = mix(vec3(0.105, 0.110, 0.040), vec3(0.185, 0.170, 0.068), broad);
-			meadow = mix(meadow, vec3(0.250, 0.205, 0.100), smoothstep(0.50, 0.80, medium) * 0.5);
+			// Stessi verdi scuri dei fili (grass_real.gdshader): oltre l'ultimo ciuffo il prato non finisce.
+			vec3 meadow = mix(vec3(0.075, 0.115, 0.035), vec3(0.135, 0.185, 0.055), broad);
+			meadow = mix(meadow, vec3(0.190, 0.195, 0.075), smoothstep(0.55, 0.85, medium) * 0.4);
 			albedo = mix(albedo, meadow, (1.0 - bare) * 0.8);
 			// Terra battuta e fango scuro, come il piazzale del concept.
 			vec3 mud = mix(vec3(0.11, 0.075, 0.045), vec3(0.19, 0.13, 0.08), fine);
@@ -75,6 +76,13 @@ void fragment() {
 		dune = mix(dune, vec3(0.50, 0.33, 0.17), smoothstep(0.55, 0.85, medium) * 0.45);
 		dune *= 0.93 + ripple * 0.09 + fine * 0.05;
 		albedo = mix(albedo, dune, sand);
+		// Le increspature piegano anche la normale: col sole basso ogni cresta ha il suo lato in ombra.
+		// Si spengono con la distanza, dove sarebbero solo sfarfallio.
+		float phase = (world_pos.x * 0.9 + world_pos.z * 0.42) * 2.4 + fbm(world_pos.xz * 0.16) * 10.0;
+		float slope = cos(phase) * 0.5 * sand * (1.0 - smoothstep(20.0, 80.0, length(VERTEX)));
+		vec3 wn = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+		wn = normalize(wn - vec3(2.16, 0.0, 1.01) * slope * 0.22);
+		NORMAL = normalize((VIEW_MATRIX * vec4(wn, 0.0)).xyz);
 	}
 	// Montagne del bordo (alfa del vertice, terrain.gd): roccia a strati e neve in cima.
 	if (rock_amount > 0.001) {

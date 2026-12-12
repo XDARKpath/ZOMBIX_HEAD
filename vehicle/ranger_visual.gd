@@ -16,7 +16,15 @@ const WHEEL_RADIUS := 0.42
 const SUSPENSION := 0.25                                             # corsa grafica delle ruote verso il basso (m)
 const BUMP := 0.14                                                   # e verso l'alto, dentro il passaruota (m)
 const FIX_NODES := ["Fix_Battery", "Fix_Belt", "Fix_FuelCap"]       # campaign.PART_NAMES order
+## Sospensioni (molla + smorzatore) sopra l'assetto del terreno. Valori da manuale per un fuoristrada, non da altri giochi:
+## rollio 6° per g di accelerazione laterale, beccheggio 3,5° per g, 6 cm di affondamento per g, molla a 1,4 Hz poco smorzata.
+const ROLL_PER_G := deg_to_rad(6.0)
+const PITCH_PER_G := deg_to_rad(3.5)
+const HEAVE_PER_G := 0.06
+const BODY_HZ := 1.4
+const BODY_DAMP := 0.35
 
+var dyn := Vector3.ZERO      # beccheggio, rollio (rad), affondamento (m)
 var model: Node3D
 var phase := 0
 var parts := [false, false, false]
@@ -31,6 +39,8 @@ var _lights_on := false
 var _spin := 0.0
 var _hubs: Array[Vector3] = []
 var _rest: Array[float] = []
+var _dyn_v := Vector3.ZERO
+var _ground := Vector3.ZERO  # beccheggio, rollio e quota dati dal terreno
 
 
 func _init() -> void:
@@ -149,6 +159,27 @@ func roll(distance: float) -> void:
 
 ## Assetto solo grafico sul terreno: la scatola di guida del 4×4 resta piatta, la carrozzeria si inclina
 ## sul piano delle quattro ruote (raggi verso il basso, maschera 1) e ogni ruota scende fino a terra entro la sospensione.
+## Accelerazioni del 4×4 (avanti, destra, su; m/s²): spunto e frenata beccheggiano, la curva rolla verso l'esterno,
+## atterraggi e gradini comprimono; in volo le ruote pendono.
+func motion(delta: float, a_long: float, a_right: float, a_up: float) -> void:
+	var target := Vector3(a_long / 9.8 * PITCH_PER_G, a_right / 9.8 * ROLL_PER_G, -a_up / 9.8 * HEAVE_PER_G)
+	var w := TAU * BODY_HZ
+	_dyn_v += (w * w * (target - dyn) - 2.0 * BODY_DAMP * w * _dyn_v) * delta
+	dyn += _dyn_v * delta
+	dyn = dyn.clamp(Vector3(-0.12, -0.15, -0.15), Vector3(0.12, 0.15, 0.12))
+
+
+
+## Salto di quota delle ruote in un passo (gradino, buca): la carrozzeria resta indietro di metà del salto.
+func bump(dy: float) -> void:
+	dyn.z = clampf(dyn.z - dy * 0.5, -0.15, 0.12)
+
+
+## Atterraggio: la velocità verticale persa (m/s) spinge giù la carrozzeria sulle molle.
+func land(dv: float) -> void:
+	_dyn_v.z -= dv * 0.15
+
+
 func settle(delta: float) -> void:
 	var body := get_parent() as Node3D
 	if _hubs.is_empty():
@@ -168,9 +199,10 @@ func settle(delta: float) -> void:
 	# Nelle conche la scatola di guida appoggia sui bordi e il terreno sotto le ruote sta più in alto: la carrozzeria sale.
 	var lift := clampf((h[0] + h[1] + h[2] + h[3]) * 0.25, -1.0, 0.3)
 	var k := 1.0 - exp(-delta * 16.0)
-	rotation.x = lerpf(rotation.x, pitch, k)
-	rotation.z = lerpf(rotation.z, tilt, k)
-	position.y = lerpf(position.y, lift, k)
+	_ground = _ground.lerp(Vector3(pitch, tilt, lift), k)
+	rotation.x = _ground.x + dyn.x
+	rotation.z = _ground.y + dyn.y
+	position.y = _ground.z + dyn.z
 	for i in wheels.size():
 		var plane: float = position.y - _hubs[i].z * sin(rotation.x) + _hubs[i].x * sin(rotation.z)
 		wheels[i].position.y = _rest[i] + clampf(h[i] - plane, -SUSPENSION, BUMP)

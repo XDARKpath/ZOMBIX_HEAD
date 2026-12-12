@@ -630,6 +630,10 @@ func _center_window(size: Vector2i) -> void:
 	if usable.size.x <= 0 or usable.size.y <= 0: return
 	DisplayServer.window_set_position(usable.position + (usable.size-size)/2)
 
+## Occlusione ambientale negli interni: solo Forward+ e con gli effetti d'atmosfera accesi.
+func interior_ao() -> bool:
+	return RenderingServer.get_current_rendering_method() == "forward_plus" and int(settings_data.atmosphere) > 0
+
 func _apply_render_quality() -> void:
 	var viewport := get_viewport()
 	if viewport:
@@ -649,6 +653,13 @@ func _apply_render_quality() -> void:
 			child.environment.volumetric_fog_enabled = effects and forward
 			child.environment.ssao_enabled = effects and forward
 			child.environment.glow_enabled = effects and RenderingServer.get_current_rendering_method() != "gl_compatibility"
+	# Interni di Rocca e Cripta: stessa regola dell'occlusione all'aperto.
+	var rocca_node = get("rocca")
+	if rocca_node:
+		var inner: Array = [rocca_node.env_upper, rocca_node.env_lower, rocca_node.env_arena]
+		if rocca_node.cripta: inner.append(rocca_node.cripta.env)
+		for env in inner:
+			if env: env.ssao_enabled = interior_ao()
 	var shadow := clampi(int(settings_data.shadow_quality),0,4)
 	if not bool(settings_data.shadows): shadow = 0
 	# Oltre ~120 m la nebbia copre le ombre: a 200 m il sole ridisegnava 10-15 mila oggetti per frame.

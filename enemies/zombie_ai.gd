@@ -189,6 +189,9 @@ func hear(candidate: CharacterBody3D, radius: float = 15) -> void:
 	_contact(candidate.global_position, 6.0)
 	# Un rumore (passi, colpi, spari) non interrompe un attacco già partito: prima lo annullava a metà carica.
 	if state == State.ATTACK: return
+	# Sentito senza essere visto: niente urlo lungo, ma un verso breve, così il giocatore sa che l'ha svegliato
+	# (la grafica fa il sussulto, art/infected_motion.gd).
+	if state == State.WANDER and not crawling: _voice("alert")
 	target = candidate
 	state = State.CHASE
 
