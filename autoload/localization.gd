@@ -486,6 +486,7 @@ const EXTRA_MESSAGES := {
 	"RECUPERA I RICAMBI": {"en": "RECOVER THE PARTS"},
 	"RIPARA IL 4×4": {"en": "REPAIR THE 4×4"},
 	"SEGUI IL GPS": {"en": "FOLLOW THE GPS"},
+	"NON ORA": {"en": "NOT NOW"},
 	"LIBERA IL PRESIDIO": {"en": "FREE THE OUTPOST"},
 	"ROTTA COMPLETATA": {"en": "ROUTE COMPLETE"},
 	"8 secondi di lavoro vicino al motore": {"en": "8 seconds of work next to the engine"},

@@ -130,7 +130,9 @@ func _physics_process(delta: float) -> void:
 			var was:=reload_left
 			reload_left=maxf(0,reload_left-delta)
 			if was>fill and reload_left<=fill:
-				magazine=mini(magazine+1,Arsenal.magazine(equipped)) if equipped in Arsenal.SHELL_RELOAD else Arsenal.magazine(equipped)
+				# Ricarica tattica (caricatore con colpi dentro): il colpo in canna resta, si arriva a pieno + 1.
+				var chamber:int=1 if magazine>0 and Arsenal.reload_kind(equipped)=="mag" else 0
+				magazine=mini(magazine+1,Arsenal.magazine(equipped)) if equipped in Arsenal.SHELL_RELOAD else Arsenal.magazine(equipped)+chamber
 			# Suoni del gesto (caricatore fuori/dentro, carrello...) da qui, legati alla frazione vera:
 			# prima li dava la prima persona, che col GPS aperto smette di girare e li perdeva.
 			if local_control and reload_total>0.0:

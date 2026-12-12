@@ -433,7 +433,33 @@ func _pickup_near(a:CharacterBody3D) -> bool:
 	return false
 func request(action:String) -> void:
 	if authority():_settle(multiplayer.get_unique_id(),action)
-	else:command.rpc_id(1,action)
+	else:
+		if action.begins_with("slot:"):action=_predict_slot(action)
+		command.rpc_id(1,action)
+## Tasca predetta sul client: la mano cambia subito (con la discesa e la salita del viewmodel), lo snapshot non la
+## riscrive finché l'host non risponde. Se l'host dice no, si torna alla sua tasca con la stessa transizione.
+var slot_pending:int=0
+var slot_pending_ms:int=0
+var slot_serial:int=0
+func _predict_slot(action:String) -> String:
+	var a:CharacterBody3D=world.player
+	slot_serial+=1
+	# Gli stessi casi che rifiuta l'host: così il rifiuto è raro.
+	if not (a.melee.attacking or a.melee.charging or a.reload_left>0):
+		a.select_slot(int(action.get_slice(":",1)))
+		slot_pending=slot_serial;slot_pending_ms=Time.get_ticks_msec()
+	return "%s:%d"%[action,slot_serial]
+var slot_hold_until:int=0
+func slot_predicted() -> bool:
+	if slot_pending>0 and Time.get_ticks_msec()-slot_pending_ms>1500:slot_pending=0
+	return slot_pending>0 or Time.get_ticks_msec()<slot_hold_until
+@rpc("authority","call_remote","reliable")
+func slot_result(serial:int,ok:bool) -> void:
+	if serial!=slot_pending:return
+	slot_pending=0
+	# Il sì viaggia su un canale diverso dagli snapshot: per un attimo uno snapshot vecchio potrebbe ancora arrivare.
+	if ok:slot_hold_until=Time.get_ticks_msec()+150
+	else:world.announce(Localization.t("NON ORA"),1)
 @rpc("any_peer","call_remote","reliable")
 func command(action:String) -> void:
 	if authority():_settle(multiplayer.get_remote_sender_id(),action)
@@ -458,6 +484,9 @@ func taken_by(who:String) -> void:
 	world.announce(Localization.t("PRESA DA {0}",[who]) if who!="" else Localization.t("UN COMPAGNO L'HA GIÀ PRESA"),2)
 ## L'host risponde a ogni "sell:id:n", accettata o no. Parte dopo il sync dello stesso _publish: il client ha già l'inventario giusto.
 func _answer(peer:int,action:String,ok:bool) -> void:
+	if action.begins_with("slot:") and action.get_slice_count(":")>2:
+		if peer!=multiplayer.get_unique_id():slot_result.rpc_id(peer,int(action.get_slice(":",2)),ok)
+		return
 	if not action.begins_with("sell:"):return
 	var serial:int=int(action.get_slice(":",2))
 	if peer==multiplayer.get_unique_id():sale_result(serial,action.get_slice(":",1),ok)

@@ -169,17 +169,30 @@ func _process(delta: float) -> void:
 	# PDA e dialogo restano sulle braccia del viewmodel a curve, che sanno tenere il dispositivo e appoggiarsi al
 	# bancone. Slot vuoto: mani vuote, niente braccia in vista.
 	var free: bool = pda_up <= 0.0 and talk <= 0.0
-	var arms_mode: bool = FpArms.handles(player.equipped) and free
-	var bow_mode: bool = Bow.handles(player.equipped) and free
+	# Il GPS lo tengono le stesse braccia v3 (la sinistra ci va col peso di presa): niente cambio di rig a scatto.
+	# Il vecchio rig a curve resta per il dialogo e per l'arco col GPS. Mentre l'arma vecchia scende restano le v3.
+	var arms_mode: bool = (FpArms.handles(player.equipped) or arms_vm.swapping()) and talk <= 0.0
+	var bow_mode: bool = Bow.handles(player.equipped) and free and not arms_mode
 	arms_vm.visible = arms_mode
 	bow_vm.visible = bow_mode
-	arms.visible = not free
-	anchor.visible = not free
+	arms.visible = not free and not arms_mode
+	anchor.visible = not free and not arms_mode
+	pda.visible = pda_up > 0.0
 	if bow_mode:
 		bow_vm.tick(delta, player.equipped)
 		return
 	if arms_mode:
+		arms_vm.pda_w = _smooth(pda_up)
+		arms_vm.pda_open = gps != null and gps.opened and not world.ui_open
+		if pda_up > 0.0:
+			arms_vm.pda_socket = pda.get_node_or_null("Socket_LeftHand")
+			arms_vm.pda_final = global_transform * _pda_pose(1.0)
+			if gps: pda.refresh()
 		arms_vm.tick(delta, player.equipped)
+		# Aprendo, il PDA sta nella mano che lo porta su; chiudendo la mano torna all'arma e il PDA scende da solo.
+		if pda_up > 0.0:
+			if arms_vm.holds_pda(): pda.global_transform = arms_vm.pda_in_hand()
+			else: _place_pda()
 		flash.light_energy = 3.5 if Arsenal.is_gun(player.equipped) and player.melee.attacking and player.melee.attack_time < 0.06 else 0.0
 		return
 	if not item: return
@@ -324,6 +337,16 @@ func _offsets() -> Transform3D:
 	return Transform3D(_euler(rot), at)
 
 
+## Il PDA sale dal basso a sinistra fino alla lettura; lo stesso posto per le braccia v3 e per il vecchio rig.
+func _place_pda() -> void:
+	pda.transform = _pda_pose(_smooth(pda_up))
+
+
+func _pda_pose(p: float) -> Transform3D:
+	return Transform3D(_euler(Vector3(14, 10, -4)), Vector3(-0.085, -0.075, -0.30)).interpolate_with(
+		Transform3D(_euler(Vector3(60, 30, 0)), Vector3(-0.15, -0.42, -0.24)), 1.0 - p)
+
+
 func _hand_basis(fingers: Vector3, back: Vector3) -> Basis:
 	var y := fingers.normalized()
 	var z := (back - y * back.dot(y)).normalized()
@@ -358,9 +381,7 @@ func _hands_overlays() -> void:
 		hands.hands["l"]["profile"] = "open" if reach > 0.5 else "pinch"
 	# PDA: la sinistra porta il dispositivo in vista, pollice sulla cornice.
 	if pda_up > 0.0:
-		var p := _smooth(pda_up)
-		pda.transform = Transform3D(_euler(Vector3(14, 10, -4)), Vector3(-0.085, -0.075, -0.30)).interpolate_with(
-			Transform3D(_euler(Vector3(60, 30, 0)), Vector3(-0.15, -0.42, -0.24)), 1.0 - p)
+		_place_pda()
 		hands.grip("l", pda.get_node("Socket_LeftHand"))
 	# Dialogo: entrambe le mani appoggiate al bancone, la destra accompagna le frasi.
 	if talk > 0.0:

@@ -279,7 +279,7 @@ const GUN_BASIS := Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0))
 const GUN_OFFSET := Vector3(0, 0.025, 0.045)
 const AXE_OFFSET := Vector3(0, -0.12, 0)
 ## Quanto manico resta sotto la mano destra.
-const TAIL := {"heavy": 0.34, "sword": 0.20, "katana": 0.20, "blade": 0.07, "blunt": 0.09, "knife": 0.05}
+const TAIL := {"axe": 0.21, "heavy": 0.34, "sword": 0.20, "katana": 0.20, "blade": 0.07, "blunt": 0.09, "knife": 0.05}
 const FINGERS := {"axe": "Axe2H_Idle", "heavy": "Axe2H_Idle", "sword": "Sword_Idle", "katana": "Sword_Idle", "blade": "Melee1H_Idle", "blunt": "Melee1H_Idle", "knife": "Knife_Idle",
 	"pistol": "Pistol_Idle", "smg": "Rifle_Idle", "rifle": "Rifle_Idle", "hip": "Rifle_Idle"}
 const EQUIP_SECONDS := 0.42

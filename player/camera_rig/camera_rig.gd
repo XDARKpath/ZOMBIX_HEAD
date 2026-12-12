@@ -25,6 +25,18 @@ var wobble_clock: float = 0.0
 # Mira (0..1) e lo sguardo che segue il peso del fendente.
 var aim_amount: float = 0.0
 var swing_roll: float = 0.0
+var _base_fov: float = 75.0
+## Scossa: una botta su una molla smorzata (rad, x = rollio, y = beccheggio), integrata a passo fisso.
+## Prima era rumore casuale a ogni fotogramma: "friggeva" e cambiava con gli FPS. Ora è uguale a 30 e a 144 FPS.
+const SHAKE_STEP := 1.0 / 120.0
+const SHAKE_K := 700.0
+const SHAKE_D := 26.0
+const SHAKE_KICK := 0.9            # rad/s per unità di scossa
+var shake_p := Vector2.ZERO
+var shake_v := Vector2.ZERO
+var _shake_acc := 0.0
+## Sensibilità in mira: lo sguardo rallenta con la mira (0..1 da fp_arms).
+const AIM_SENSITIVITY := 0.6
 
 func _ready() -> void:
 	top_level = true
@@ -39,15 +51,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not controls_enabled or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		return
 	if event is InputEventMouseMotion:
-		yaw -= event.relative.x * Balance.CAMERA_SENSITIVITY * sensitivity
-		pitch = clampf(pitch - event.relative.y * Balance.CAMERA_SENSITIVITY * sensitivity,
+		var k: float = Balance.CAMERA_SENSITIVITY * sensitivity * lerpf(1.0, AIM_SENSITIVITY, aim_amount)
+		yaw -= event.relative.x * k
+		pitch = clampf(pitch - event.relative.y * k,
 			Balance.CAMERA_PITCH_MIN, Balance.CAMERA_PITCH_MAX)
 
 func _physics_process(delta: float) -> void:
 	if controls_enabled:
 		var stick := Input.get_vector("look_left", "look_right", "look_up", "look_down")
-		yaw -= stick.x * Balance.CAMERA_PAD_SPEED * delta
-		pitch = clampf(pitch - stick.y * Balance.CAMERA_PAD_SPEED * delta,
+		var pad: float = Balance.CAMERA_PAD_SPEED * delta * lerpf(1.0, AIM_SENSITIVITY, aim_amount)
+		yaw -= stick.x * pad
+		pitch = clampf(pitch - stick.y * pad,
 			Balance.CAMERA_PITCH_MIN, Balance.CAMERA_PITCH_MAX)
 	# Follow the collision body without horizontal lag or third-person orbit.
 	var speed: float = Vector2(subject.velocity.x, subject.velocity.z).length()
@@ -74,16 +88,18 @@ func _physics_process(delta: float) -> void:
 	var input: Vector2 = Input.get_vector("move_left", "move_right", "move_forward", "move_back") if subject.local_control else subject.network_move
 	var target_lean: float = -input.x * (0.045 if subject.sprinting else 0.025)
 	lean = lerpf(lean, target_lean, 1.0 - exp(-delta * 6.0))
-	trauma = move_toward(trauma, 0, delta * 2.5)
-	camera.h_offset = randf_range(-1, 1) * trauma * 0.012 + bob.x - lean * 0.35
-	camera.v_offset = randf_range(-1, 1) * trauma * 0.010 + bob.y
-	var target_fov := (79.0 if subject.sprinting else 75.0) + (3.0 if subject.melee.attacking and aim_amount < 0.1 else 0.0) - 20.0 * aim_amount
-	camera.fov = lerpf(camera.fov,target_fov,1.0-exp(-delta*5))
+	step_shake(delta)
+	camera.h_offset = bob.x - lean * 0.35
+	camera.v_offset = bob.y
+	# La mira segue aim_amount (già addolcito in 0,14 s dalle braccia): niente secondo ritardo sullo zoom.
+	var target_fov := (79.0 if subject.sprinting else 75.0) + (3.0 if subject.melee.attacking and aim_amount < 0.1 else 0.0)
+	_base_fov = lerpf(_base_fov,target_fov,1.0-exp(-delta*5))
+	camera.fov = _base_fov - 20.0 * aim_amount
 	punch = punch.lerp(Vector2.ZERO, 1.0 - exp(-delta * 7.0))
 	wobble_clock += delta
 	var woozy: float = subject.status.wobble() if subject.get("status") else 0.0
-	camera.rotation.z = lean + sin(bob_clock * 0.5) * 0.0035 * walking + punch.x + swing_roll + sin(wobble_clock * 1.7) * 0.035 * woozy
-	camera.rotation.x = punch.y + sin(wobble_clock * 1.1) * 0.012 * woozy
+	camera.rotation.z = lean + sin(bob_clock * 0.5) * 0.0035 * walking + punch.x + swing_roll + sin(wobble_clock * 1.7) * 0.035 * woozy + shake_p.x
+	camera.rotation.x = punch.y + sin(wobble_clock * 1.1) * 0.012 * woozy + shake_p.y
 
 ## from: da dove è arrivato il colpo, nel mondo. forza 0..1.
 func hit_punch(from: Vector3, force: float) -> void:
@@ -94,7 +110,19 @@ func hit_punch(from: Vector3, force: float) -> void:
 	punch += Vector2(sideways * 0.09, front.dot(to.normalized()) * 0.05 + 0.02) * clampf(force, 0.2, 1.2)
 
 func add_shake(amount: float) -> void:
-	trauma = minf(1.0, trauma + amount)
+	var dir := Vector2.from_angle(randf() * TAU)
+	dir.y = absf(dir.y) * 0.6 + 0.4                 # la botta va un po' più in su che di lato
+	shake_v += dir.normalized() * clampf(amount, 0.0, 1.5) * SHAKE_KICK
+	trauma = minf(1.0, trauma + amount)             # resta per chi lo legge (HUD, prove)
+
+## Avanza la molla della scossa a passi fissi da 1/120 s: stessa curva a qualunque frame rate.
+func step_shake(delta: float) -> void:
+	trauma = move_toward(trauma, 0, delta * 2.5)
+	_shake_acc = minf(_shake_acc + delta, 0.25)
+	while _shake_acc >= SHAKE_STEP:
+		_shake_acc -= SHAKE_STEP
+		shake_v += (-shake_p * SHAKE_K - shake_v * SHAKE_D) * SHAKE_STEP
+		shake_p += shake_v * SHAKE_STEP
 
 func reset_follow() -> void:
 	global_position = subject.global_position + Vector3.UP * subject.eye_height

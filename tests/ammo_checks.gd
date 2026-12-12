@@ -42,12 +42,15 @@ func run() -> void:
 	# Ricarica pistola: dura davvero e non si spara nel frattempo.
 	check(p.reload_weapon(), "Ricarica pistola parte")
 	check(absf(p.reload_left - Arsenal.reload_seconds("pistol", false)) < 0.05, "Ricarica tattica pistola (3 colpi) dura %.2f s" % p.reload_left)
-	check(not p.melee.perform_attack(false), "Durante la ricarica non si spara")
+	# Con colpi nel caricatore il grilletto interrompe la ricarica (non spara): l'arma torna pronta coi suoi colpi.
+	check(not p.melee.perform_attack(false) and p.reload_left == 0.0 and p.magazine == 3, "Il grilletto interrompe la ricarica tattica senza sparare (%d)" % p.magazine)
+	check(p.reload_weapon(), "Ricarica pistola riparte")
 	await wait(0.6)
 	await snap(dir, "pistol")
 	check(p.magazine == 3 and p.reload_left > 0.0, "A metà ricarica il caricatore non è ancora pieno")
 	await wait(1.3)
-	check(p.magazine == 8 and p.reload_left == 0.0, "Fine ricarica: 8/8")
+	check(p.magazine == 9 and p.reload_left == 0.0, "Fine ricarica tattica: 8 + 1 in canna (%d)" % p.magazine)
+	p.magazine = 8
 	# Ricarica da vuoto a eventi: più lunga, i colpi salgono quando il caricatore entra (mag_in), non a fine clip.
 	var full := Arsenal.reload_seconds("pistol", true)
 	var fill_at := full * Arsenal.reload_fill("pistol", full)
