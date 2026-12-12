@@ -105,16 +105,34 @@ func _client(session: Node) -> void:
 	check(await wait_for(func(): return me.equipped == "assault_rifle" and me.magazine > 20, 20.0), "In mano l'automatica data dall'host")
 	var shots: Array = [0]
 	var count := func(_h: bool) -> void: shots[0] += 1
+	var before: int = me.magazine
 	me.melee.attack_started.connect(count)
 	Input.action_press("attack")
 	await create_timer(1.5, true).timeout
 	Input.action_release("attack")
 	me.melee.attack_started.disconnect(count)
 	print("colpi automatici partiti dal client: ", shots[0])
+	# Ogni colpo visto partire qui deve partire anche sull'host (coda e action_ack): prima se ne perdeva uno su quattro.
+	await create_timer(1.0, true).timeout
+	check(before - me.magazine == shots[0], "Nessun colpo perso tra client e host (%d partiti, %d sparati)" % [shots[0], before - me.magazine])
 	check(await wait_for(func(): return me.equipped == "pistol" and me.magazine == 0 and me.reload_left <= 0.0, 20.0), "Pistola scarica")
 	check(await _click_until(func(): return me.reload_left > 0.0), "Il grilletto a vuoto fa partire la ricarica")
 	check(await wait_for(func(): return me.magazine == 8 and me.stamina < 5.0, 20.0), "Pistola carica, stamina a zero")
 	check(await _click_until(func(): return me.magazine < 8), "La pistola spara a stamina 0")
 	check(await wait_for(func(): return me.equipped == "pump_shotgun" and me.reload_left > 0.0, 20.0), "Pompa in ricarica")
 	check(await _click_until(func(): return me.reload_left <= 0.0 and me.magazine < 6, 3), "Il grilletto interrompe la pompa")
+	# Tasca predetta (survival_rules._predict_slot): l'arma cambia subito sul client e lo snapshot non la rimette indietro.
+	await create_timer(0.5, true).timeout
+	var rules: Node = world.survival
+	var axe_slot: int = me.hotbar.find("axe")
+	rules.request("slot:%d" % axe_slot)
+	check(me.equipped == "axe", "Tasca predetta: l'arma cambia subito sul client (%s)" % me.equipped)
+	var flips := 0
+	var last: String = me.equipped
+	for i in 60:
+		await physics_frame
+		if me.equipped != last:
+			flips += 1
+			last = me.equipped
+	check(flips == 0 and me.equipped == "axe" and rules.slot_pending == 0, "Tasca confermata dall'host senza scambi (%d cambi, ora %s)" % [flips, me.equipped])
 	await create_timer(5.0, true).timeout

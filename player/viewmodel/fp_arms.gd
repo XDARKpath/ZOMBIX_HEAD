@@ -12,6 +12,7 @@ signal released(kind: String, weapon_id: String)
 const ARMS := preload("res://art/zx_fp/SM_FP_Arms.glb")
 const ToolMotion := preload("res://player/tool_motion.gd")
 const ArmIk := preload("res://player/arm_ik.gd")
+const FingerGrips := preload("res://player/viewmodel/finger_grips.gd")
 const GunFx := preload("res://weapons/gun_fx.gd")
 const Arsenal := preload("res://weapons/zx_arsenal.gd")
 const Balance := preload("res://autoload/balance.gd")
@@ -131,6 +132,41 @@ var _carry_shell: MeshInstance3D
 var _reload_r := -1.0
 var _reload_dry := false
 var _recoil := Vector2.ZERO       # quanto il rinculo ha alzato e girato la vista: torna da solo, il mouse del giocatore no
+# ---- Un solo scrittore finale (How to Fish §8.2): ogni osso ha una priorità per fotogramma, l'ultima scrittura la fa _flush.
+const PRIO_CLIP := 1          # clip e strati (idle, corsa, azione, interazione)
+const PRIO_GRIP := 3          # arma nell'osso weapon_r, spalle avanti, IK delle mani sulle prese
+const PRIO_LIFT := 4          # la spalla sinistra che sale durante un gesto
+var _writes := {}             # Vector2i(osso, 0 rot | 1 pos) -> [priorità, chi, valore]
+var writers := {}             # "osso:rot|pos" -> chi l'ha scritto per ultimo (debug e prove)
+# ---- Peso di presa della sinistra (§8.1): dalla posa vera catturata al cambio d'azione, verso il nuovo bersaglio,
+# a velocità costante e poi in frenata. A peso 1 la mano è scritta sul bersaglio a ogni fotogramma.
+const GRIP_SECONDS := 0.28
+var _lh_kind := ""
+var _lh_w := 1.0
+var _lh_src := Transform3D.IDENTITY
+var _lh_last := Transform3D.IDENTITY     # polso sinistro finale del fotogramma prima: è la posa da catturare
+var left_goal := Transform3D.IDENTITY     # bersaglio del polso sinistro in questo fotogramma (spazio dello scheletro)
+var left_weight := 1.0                    # peso di presa addolcito (0..1)
+# ---- PDA/GPS tenuto dalla sinistra sulle stesse braccia (prima si passava al vecchio rig a scatto).
+var pda_socket: Node3D
+var pda_w := 0.0
+var pda_open := false                     # GPS aperto adesso: la sinistra va a prendere il PDA
+var pda_final := Transform3D.IDENTITY     # dove sta il PDA a lettura (globale): il bersaglio della mano
+var _lh_dur := GRIP_SECONDS
+const GRIP_SPEED := 1.3                   # m/s: il viaggio della mano dura quanto la distanza, poi frena
+# ---- Cambio arma: l'arma esce di quadro in UNEQUIP_SECONDS, poi entra la nuova (mai due armi, mai mani a mezz'aria).
+const UNEQUIP_SECONDS := 0.18
+var _swap := 0.0
+var swapped_at := -1                      # fotogramma in cui è cambiato il modello (prove)
+const SHAKE_VIEWMODEL := 0.5              # la scossa della camera arriva anche alle braccia, a metà
+var _spread_ticks: Array = []
+# ---- Presa di ogni arma: spostamento della mano e rotazioni delle dita (finger_grips.gd, da tools/finger_grips).
+var _finger_w := {"r": 0.0, "l": 0.0}
+var _finger_bones := {}                  # lato -> le 15 falangi nell'ordine della tabella
+const ELBOW_SPEED := 9.0                 # rad/s: quanto in fretta il gomito gira attorno alla linea spalla-polso
+var _poles := {}                         # lato -> direzione del gomito nel fotogramma prima
+var _dt := 0.0
+var use_grips := true                    # falso solo per tools/finger_grips/export.gd
 
 
 func build(owner_player: CharacterBody3D) -> void:
@@ -160,6 +196,9 @@ func build(owner_player: CharacterBody3D) -> void:
 		for s in (mi as MeshInstance3D).mesh.get_surface_count():
 			var m := (mi as MeshInstance3D).mesh.surface_get_material(s) as StandardMaterial3D
 			if m: m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	for side in ["r", "l"]:
+		_finger_bones[side] = ["index1", "index2", "index3", "middle1", "middle2", "middle3", "ring1", "ring2", "ring3",
+			"pinky1", "pinky2", "pinky3", "thumb0", "thumb1", "thumb2"].map(func(n): return skeleton.find_bone(n + "_" + side))
 	socket = BoneAttachment3D.new()
 	socket.bone_name = "weapon_r"
 	skeleton.add_child(socket)
@@ -170,11 +209,12 @@ func build(owner_player: CharacterBody3D) -> void:
 	_carry_shell = _carry_piece(CylinderMesh.new(), Color("d23a2c"), Vector3(0.02, 0.055, 0.02))
 	if player.local_control: _build_hit_mark()
 	player.melee.impact.connect(func(_t, charged):
-		_show_hit(charged)
+		if not _gun: _show_hit(charged)
 		_kick = 1.0 if charged else 0.6
 		if _motion: _motion.kick(2.2 if charged else 1.4, 3.0 if charged else 1.8)
 		elif not _gun: _bite_v += 5.2 if charged else 3.4)
 	player.melee.shot.connect(_gun_fired)
+	player.melee.hit_confirmed.connect(_show_confirm)
 	_build_leg()
 
 
@@ -198,6 +238,8 @@ static func handles(id: String) -> bool:
 
 ## Quale set di clip e quale modello: armi storiche (ascia, pala, coltello, pistola), armi ZX, oggetti.
 func _set_weapon(id: String) -> void:
+	swapped_at = Engine.get_process_frames()
+	_lh_kind = ""
 	_reload_r = -1.0
 	weapon = id
 	if item: item.queue_free()
@@ -365,7 +407,15 @@ func tick(delta: float, equipped: String) -> void:
 		_recoil -= back
 		player.rig.pitch = clampf(player.rig.pitch - back.x, Balance.CAMERA_PITCH_MIN, Balance.CAMERA_PITCH_MAX)
 		player.rig.yaw -= back.y
-	if weapon != equipped: _set_weapon(equipped)
+	_writes.clear()
+	_dt = delta
+	if weapon == "-" or (weapon != equipped and not handles(weapon)):
+		if handles(equipped): _set_weapon(equipped)
+		else: _skip_to(equipped)
+	_swap = move_toward(_swap, 1.0 if weapon != equipped else 0.0, delta / UNEQUIP_SECONDS)
+	if weapon != equipped and _swap >= 1.0:
+		if handles(equipped): _set_weapon(equipped)
+		else: _skip_to(equipped)
 	if _empty:
 		_tick_empty(delta)
 		return
@@ -489,12 +539,15 @@ func tick(delta: float, equipped: String) -> void:
 				_held = null
 	_last_pose = pose
 	for b in pose:
-		skeleton.set_bone_pose_rotation(b, pose[b][0])
-		if pose[b][1] != null: skeleton.set_bone_pose_position(b, pose[b][1])
+		_put_rot(b, pose[b][0], PRIO_CLIP, "clip")
+		if pose[b][1] != null: _put_pos(b, pose[b][1], PRIO_CLIP, "clip")
 	if _motion: _tool_pose(delta, pose, kicking)
+	else: _free_left(delta)
 	_lift_left()
+	_flush()
 	_leg(kicking)
 	_feel(delta, speed, grounded)
+	_lower(delta)
 	# Calcio: l'arma si scansa verso destra e in basso, così la gamba non resta nascosta dietro.
 	_kick_w = move_toward(_kick_w, 1.0 if kicking else 0.0, delta / 0.08)
 	var kw := smoothstep(0.0, 1.0, _kick_w)
@@ -541,9 +594,13 @@ func _tool_pose(delta: float, pose: Dictionary, kicking: bool) -> void:
 	# Le spalle sono fuori dall'inquadratura: portarle avanti allunga il braccio senza che si veda, e la mano arriva sulla canna.
 	for side in ["r", "l"]:
 		var shoulder := skeleton.find_bone("upperarm_" + side)
-		skeleton.set_bone_pose_position(shoulder, (_rest[shoulder][1] as Vector3).lerp((_rest[shoulder][1] as Vector3) + (GUN_SHOULDER_FORWARD if _gun else SHOULDER_FORWARD), _tool_w))
+		_put_pos(shoulder, (_rest[shoulder][1] as Vector3).lerp((_rest[shoulder][1] as Vector3) + (GUN_SHOULDER_FORWARD if _gun else SHOULDER_FORWARD), _tool_w), PRIO_GRIP, "spalle")
 	skeleton.force_update_all_bone_transforms()
-	var w: Transform3D = _reachable(_motion.frame())
+	var frame_w: Transform3D = _motion.frame()
+	# GPS aperto: la destra abbassa l'arma verso destra, la sinistra va sul PDA.
+	var pw := smoothstep(0.0, 1.0, pda_w)
+	if pw > 0.0: frame_w = Transform3D(Basis(Vector3.RIGHT, -0.55 * pw) * Basis(Vector3.FORWARD, -0.25 * pw), Vector3(0.06, -0.10, 0.04) * pw) * frame_w
+	var w: Transform3D = _reachable(frame_w)
 	_swing_trail(w, not row.is_empty() and melee.attack_time >= melee.active_windup * 0.6 and melee.attack_time <= melee.active_windup + melee.active_seconds + 0.12)
 	var slot := skeleton.find_bone("weapon_r")
 	var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(slot))
@@ -553,8 +610,45 @@ func _tool_pose(delta: float, pose: Dictionary, kicking: bool) -> void:
 	# Sulle impugnature corte il pugno di queste braccia resta basso: sale a riempire l'impugnatura (come tool_rig da fuori).
 	_tool_arm("r", w, _motion.grip("r"), PISTOL_FIST if _motion.kind == "pistol" else Vector3.ZERO, Vector3(0.5, -1.0, 0.2), pose)
 	var left: Dictionary = _motion.grip("l")
-	if _inter == "" and not left.is_empty(): _tool_arm("l", w, left, _motion.left_shift, Vector3(-0.5, -1.0, 0.2), pose)
+	var goal = null
+	var kind := ""
+	if not left.is_empty():
+		goal = _wrist("l", w, left, skeleton.get_bone_global_pose(skeleton.find_bone("upperarm_l")).origin, ARM_REACH, _motion.left_shift)
+		# Cambio d'azione (ricarica che parte o si interrompe, pompa, leva): la mano riparte da dove è davvero.
+		kind = "arma:" + ("ricarica" if reload >= 0.0 else ("ciclo" if _motion._cycle >= 0.0 else "presa"))
+	_left_hand(delta, kind, goal, pose)
 	skeleton.force_update_all_bone_transforms()
+	_wrap_fingers(delta, "r", true, pose)
+	_wrap_fingers(delta, "l", kind != "arma:ricarica" and goal != null and _lh_kind.begins_with("arma"), pose)
+	skeleton.force_update_all_bone_transforms()
+
+
+## La riga della tabella per questa arma e questa mano: [spostamento, rotazioni] oppure vuota.
+func _grip_row(side: String) -> Array:
+	return FingerGrips.DATA.get(weapon, {}).get(side, []) if use_grips else []
+
+
+## Dita sull'arma, come dice la tabella. La sinistra che va al caricatore riprende le dita della clip.
+func _wrap_fingers(delta: float, side: String, on: bool, pose: Dictionary) -> void:
+	var row := _grip_row(side)
+	_finger_w[side] = move_toward(_finger_w[side], 1.0 if on and not row.is_empty() else 0.0, delta / 0.12)
+	var w: float = smoothstep(0.0, 1.0, _finger_w[side]) * _tool_w
+	if w <= 0.0 or row.is_empty(): return
+	for i in 15:
+		var b: int = _finger_bones[side][i]
+		var was: Quaternion = pose[b][0] if pose.has(b) else _rest[b][0]
+		var q := Quaternion(row[1][i * 4], row[1][i * 4 + 1], row[1][i * 4 + 2], row[1][i * 4 + 3]).normalized()
+		_put_rot(b, was.slerp(q, w), PRIO_GRIP, "dita")
+
+
+## Il polso che impugna: il pugno di tool_motion più lo spostamento che porta il palmo sulla superficie di quest'arma.
+func _wrist(side: String, w: Transform3D, grip: Dictionary, shoulder: Vector3, longest: float, shift: Vector3) -> Transform3D:
+	var row := _grip_row(side)
+	if row.size() > 2: grip = grip.merged({"f": row[2]})      # armi bianche: la mano non gira attorno al manico
+	var fist: Array = ToolMotion.fist_for(w, grip, side, shoulder, Vector3.UP, 0.078, 0.029, longest, shift, _motion.edge_w)
+	var z: Vector3 = fist[2] * (1.0 if side == "r" else -1.0)
+	var hand := Basis((fist[1] as Vector3).cross(z), fist[1], z)
+	return Transform3D(hand, (fist[0] as Vector3) + (hand * (row[0] as Vector3) if not row.is_empty() else Vector3.ZERO))
 
 
 ## Scia della lama: si vede l'arco del colpo, poi sfuma.
@@ -589,6 +683,45 @@ func _build_hit_mark() -> void:
 			dash.rotation = x * y * PI * 0.25
 			dash.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			_hit_mark.add_child(dash)
+	var spread_root := Control.new()
+	spread_root.set_anchors_preset(Control.PRESET_CENTER)
+	spread_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(spread_root)
+	for i in 4:
+		var tick := ColorRect.new()
+		tick.size = Vector2(7, 2) if i < 2 else Vector2(2, 7)
+		tick.color = Color(1, 1, 1, 1)
+		tick.modulate.a = 0.0
+		tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		spread_root.add_child(tick)
+		_spread_ticks.append(tick)
+
+
+## Colpo d'arma da fuoco a segno: bianco, giallo alla testa, rosso più grande e più lungo se uccide.
+func _show_confirm(zone: String, killed: bool) -> void:
+	if _hit_mark == null: return
+	var head := zone == "head"
+	_hit_mark.modulate = Color(1, 0.25, 0.2, 1) if killed else (Color(1, 0.85, 0.3, 1) if head else Color(1, 1, 1, 1))
+	_hit_mark.scale = Vector2.ONE * (1.7 if killed else (1.4 if head else 1.2))
+	var fade := _hit_mark.create_tween().set_parallel()
+	fade.tween_property(_hit_mark, "scale", Vector2.ONE, 0.1)
+	fade.tween_property(_hit_mark, "modulate:a", 0.0, 0.35 if killed else 0.22)
+
+
+## Quattro tacche attorno al punto di mira: la loro distanza è la dispersione vera del prossimo colpo.
+func _update_spread(delta: float) -> void:
+	if _spread_ticks.is_empty(): return
+	var show: bool = _gun and visible and player.local_control
+	var cam := get_viewport().get_camera_3d()
+	var gap := 0.0
+	if show and cam:
+		var half: float = get_viewport().get_visible_rect().size.y * 0.5
+		gap = clampf(tan(player.melee.gun_spread()) / tan(deg_to_rad(cam.fov) * 0.5) * half, 3.0, 70.0)
+	var dirs := [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]
+	for i in _spread_ticks.size():
+		var tick: ColorRect = _spread_ticks[i]
+		tick.position = tick.position.lerp((dirs[i] as Vector2) * (gap + 3.0) - tick.size * 0.5, 1.0 - exp(-delta * 20.0))
+		tick.modulate.a = move_toward(tick.modulate.a, 0.85 * (1.0 - _ads) if show else 0.0, delta * 8.0)
 
 
 func _show_hit(heavy: bool) -> void:
@@ -603,8 +736,7 @@ func _show_hit(heavy: bool) -> void:
 ## Il braccio destro è lungo quello che è: se la posa chiede di più, l'arma si ferma dove arriva la mano.
 func _reachable(w: Transform3D) -> Transform3D:
 	var shoulder: Vector3 = skeleton.get_bone_global_pose(skeleton.find_bone("upperarm_r")).origin
-	var fist: Array = ToolMotion.fist_for(w, _motion.grip("r"), "r", shoulder, Vector3.UP, 0.078, 0.029, ARM_REACH, Vector3.ZERO, _motion.edge_w)
-	var gap: Vector3 = (fist[0] as Vector3) - shoulder
+	var gap: Vector3 = _wrist("r", w, _motion.grip("r"), shoulder, ARM_REACH, Vector3.ZERO).origin - shoulder
 	if gap.length() > ARM_REACH: w.origin -= gap.normalized() * (gap.length() - ARM_REACH)
 	# La sinistra va sul suo appoggio vero: se non ci arriva è l'arma che arretra lungo la canna verso la spalla
 	# (calcio in spalla), non la mano che scivola indietro sotto il castello.
@@ -617,42 +749,171 @@ func _reachable(w: Transform3D) -> Transform3D:
 		# In mira la tacca deve restare lontana dall'occhio: lì l'arma arretra poco e la sinistra, fuori quadro, scivola.
 		var room: float = lerpf(0.3, 0.05, _motion._aim_w) if _motion.is_gun() else 0.0
 		for i in 3:
-			var hand: Array = ToolMotion.fist_for(w, left, "l", left_shoulder, Vector3.UP, 0.078, 0.029, 99.0, _motion.left_shift, _motion.edge_w)
-			var over: float = minf(((hand[0] as Vector3) - left_shoulder).length() - (ARM_REACH - 0.01), room)
+			var over: float = minf((_wrist("l", w, left, left_shoulder, 99.0, _motion.left_shift).origin - left_shoulder).length() - (ARM_REACH - 0.01), room)
 			if over <= 0.0: break
 			room -= over
 			w.origin -= barrel * over
 		# Finito lo spazio per arretrare, è la spalla (fuori quadro) che va incontro alla mano: la sinistra resta sull'appoggio.
-		var hand: Array = ToolMotion.fist_for(w, left, "l", left_shoulder, Vector3.UP, 0.078, 0.029, 99.0, _motion.left_shift, _motion.edge_w)
-		var gap_l: Vector3 = (hand[0] as Vector3) - left_shoulder
+		var gap_l: Vector3 = _wrist("l", w, left, left_shoulder, 99.0, _motion.left_shift).origin - left_shoulder
 		var short: float = gap_l.length() - (ARM_REACH - 0.01)
 		if short > 0.0:
 			var bone := skeleton.find_bone("upperarm_l")
 			var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(bone)).basis
-			skeleton.set_bone_pose_position(bone, skeleton.get_bone_pose_position(bone) + parent.inverse() * (gap_l.normalized() * short))
+			_put_pos(bone, skeleton.get_bone_pose_position(bone) + parent.inverse() * (gap_l.normalized() * short), PRIO_GRIP, "spalla_incontro")
 			skeleton.force_update_all_bone_transforms()
 	return w
 
 
 func _tool_arm(side: String, w: Transform3D, grip: Dictionary, shift: Vector3, pole: Vector3, pose: Dictionary) -> void:
+	var shoulder: Vector3 = skeleton.get_bone_global_pose(skeleton.find_bone("upperarm_" + side)).origin
+	var wrist := _wrist(side, w, grip, shoulder, ARM_REACH, shift)
+	_ik_to(side, wrist.origin, wrist.basis, pole, pose, _tool_w, "ik_" + side)
+
+
+## Asse per girare da `a` a `b`; se sono opposti va bene una perpendicolare qualsiasi.
+static func _turn_axis(a: Vector3, b: Vector3) -> Vector3:
+	var axis := a.cross(b)
+	return axis.normalized() if axis.length() > 0.001 else a.cross(Vector3.RIGHT if absf(a.x) < 0.9 else Vector3.UP).normalized()
+
+
+func _ik_to(side: String, wrist: Vector3, hand: Basis, pole: Vector3, pose: Dictionary, weight: float, who: String) -> void:
 	var up := skeleton.find_bone("upperarm_" + side)
 	var lo := skeleton.find_bone("lowerarm_" + side)
 	var ha := skeleton.find_bone("hand_" + side)
-	var fist: Array = ToolMotion.fist_for(w, grip, side, skeleton.get_bone_global_pose(up).origin, Vector3.UP, 0.078, 0.029, ARM_REACH, shift, _motion.edge_w)
-	var z: Vector3 = fist[2] * (1.0 if side == "r" else -1.0)
-	var hand := Basis((fist[1] as Vector3).cross(z), fist[1], z)
-	var rots: Array = ArmIk.solve(skeleton, up, lo, ha, fist[0], hand, pole, Vector3.UP)
-	_blend_bone(up, pose, rots[0], null)
-	_blend_bone(lo, pose, rots[1], null)
-	_blend_bone(ha, pose, rots[2], null)
+	# Il gomito va dove l'avambraccio continua la mano: polso quasi dritto, come un braccio vero.
+	# Nei colpi la direzione migliore può ribaltarsi: il gomito ci arriva a velocità limitata, senza scatti.
+	var want := ArmIk.straight_pole(skeleton, up, lo, ha, wrist, hand, pole).normalized()
+	var was_pole: Vector3 = _poles.get(side, want)
+	var away := was_pole.angle_to(want)
+	var reach := ELBOW_SPEED * _dt
+	pole = was_pole.rotated(_turn_axis(was_pole, want), reach) if away > reach else want
+	_poles[side] = pole
+	var rots: Array = ArmIk.solve(skeleton, up, lo, ha, wrist, hand, pole, Vector3.UP)
+	var bones := [up, lo, ha]
+	for i in 3:
+		var bone: int = bones[i]
+		var was: Quaternion = pose[bone][0] if pose.has(bone) else _rest[bone][0]
+		_put_rot(bone, was.slerp(rots[i], weight), PRIO_GRIP, who)
 
 
 func _blend_bone(bone: int, pose: Dictionary, rot: Quaternion, at: Variant) -> void:
 	var was: Quaternion = pose[bone][0] if pose.has(bone) else _rest[bone][0]
-	skeleton.set_bone_pose_rotation(bone, was.slerp(rot, _tool_w))
+	_put_rot(bone, was.slerp(rot, _tool_w), PRIO_GRIP, "arma")
 	if at != null:
 		var from: Vector3 = pose[bone][1] if pose.has(bone) and pose[bone][1] != null else _rest[bone][1]
-		skeleton.set_bone_pose_position(bone, from.lerp(at, _tool_w))
+		_put_pos(bone, from.lerp(at, _tool_w), PRIO_GRIP, "arma")
+
+
+## Registro delle scritture: una scrittura con priorità più bassa di quella già fatta in questo fotogramma non passa.
+## Si scrive subito (l'IK che segue deve vedere le spalle spostate) e _flush riscrive i vincitori per ultima.
+func _put_rot(bone: int, q: Quaternion, prio: int, who: String) -> void:
+	var key := Vector2i(bone, 0)
+	if _writes.has(key) and int(_writes[key][0]) > prio: return
+	_writes[key] = [prio, who, q]
+	skeleton.set_bone_pose_rotation(bone, q)
+
+
+func _put_pos(bone: int, at: Vector3, prio: int, who: String) -> void:
+	var key := Vector2i(bone, 1)
+	if _writes.has(key) and int(_writes[key][0]) > prio: return
+	_writes[key] = [prio, who, at]
+	skeleton.set_bone_pose_position(bone, at)
+
+
+func _flush() -> void:
+	writers.clear()
+	for key in _writes:
+		var row: Array = _writes[key]
+		if key.y == 0: skeleton.set_bone_pose_rotation(key.x, row[2])
+		else: skeleton.set_bone_pose_position(key.x, row[2])
+		writers[skeleton.get_bone_name(key.x) + (":rot" if key.y == 0 else ":pos")] = row[1]
+	skeleton.force_update_all_bone_transforms()
+	_lh_last = skeleton.get_bone_global_pose(skeleton.find_bone("hand_l"))
+
+
+## La sinistra: un bersaglio per tipo (presa sull'arma, PDA, clip della sinistra) e un solo peso di presa per le
+## transizioni. Se `kind` cambia si cattura la posa vera e il peso riparte da 0.
+func _left_hand(delta: float, kind: String, goal: Variant, pose: Dictionary) -> void:
+	if pda_socket and is_instance_valid(pda_socket) and pda_open:
+		kind = "pda"
+		goal = skeleton.global_transform.affine_inverse() * _pda_wrist()
+	elif _inter != "":
+		kind = "clip:" + _inter
+		goal = null
+	var hand_bone := skeleton.find_bone("hand_l")
+	if kind != _lh_kind:
+		var was_kind := _lh_kind
+		_lh_kind = kind
+		_lh_w = 0.0
+		if was_kind == "" and goal != null:
+			_lh_src = goal          # appena estratta l'arma: la mano è già sulla presa (la porta su l'estrazione)
+			_lh_w = 1.0
+		else:
+			# La posa vera è quella finale del fotogramma prima: adesso l'osso ha già la clip di questo fotogramma.
+			_lh_src = _lh_last
+		var far: float = _lh_src.origin.distance_to((goal as Transform3D).origin) if goal != null else 0.3
+		_lh_dur = clampf(far / GRIP_SPEED, 0.16, 0.45)
+	_lh_w = minf(1.0, _lh_w + delta / _lh_dur)
+	left_weight = _grip_ease(_lh_w)
+	if goal == null:
+		# La clip comanda: durante la transizione si va dalla posa catturata a quella della clip, poi la clip da sola.
+		left_goal = skeleton.get_bone_global_pose(hand_bone)
+		if left_weight >= 1.0 or kind == "": return
+		goal = left_goal
+	left_goal = goal
+	var now: Transform3D = _lh_src.interpolate_with(goal, left_weight)
+	_ik_to("l", now.origin, now.basis.orthonormalized(), Vector3(-0.5, -1.0, 0.2), pose, _tool_w if kind.begins_with("arma") else 1.0, "ik_l")
+
+
+## Polso sinistro sul PDA a lettura (globale). Assi del socket (art/weapons/grip_sockets.gd): X lungo il bordo, Y dita,
+## Z dorso: il polso sta dietro le dita, il palmo sul retro del PDA.
+func _pda_wrist() -> Transform3D:
+	var sock: Transform3D = pda_final * pda_socket.transform
+	var b := sock.basis.orthonormalized()
+	return Transform3D(b, sock.origin - b.y * 0.078 + b.z * 0.032)
+
+
+## La mano porta il PDA: dove sta il PDA quando il polso è dov'è adesso (prima saliva da solo e la mano lo inseguiva).
+func holds_pda() -> bool:
+	return _lh_kind == "pda"
+
+
+func pda_in_hand() -> Transform3D:
+	var hand: Transform3D = skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone("hand_l"))
+	return Transform3D(hand.basis.orthonormalized(), hand.origin) * _pda_wrist().affine_inverse() * pda_final
+
+
+## Velocità costante fino al 60%, poi frenata fino a fermarsi (pendenza uguale nel punto di raccordo).
+static func _grip_ease(w: float) -> float:
+	return 1.25 * w if w <= 0.6 else 1.0 - 1.5625 * (1.0 - w) * (1.0 - w)
+
+
+## Oggetti in mano e mani vuote: la sinistra fa solo PDA o clip, con lo stesso peso di presa.
+func _free_left(delta: float) -> void:
+	skeleton.force_update_all_bone_transforms()
+	_left_hand(delta, "", null, _last_pose)
+
+
+## Arma non tenuta da queste braccia (l'arco ha il suo rig): niente modello qui.
+func _skip_to(id: String) -> void:
+	if item: item.queue_free()
+	item = null
+	weapon = id
+	_motion = null
+	swapped_at = Engine.get_process_frames()
+
+
+## Vero mentre l'arma vecchia sta ancora scendendo (first_person_weapon tiene queste braccia in vista fino al cambio).
+func swapping() -> bool:
+	return weapon != "-" and handles(weapon) and weapon != player.equipped
+
+
+## Discesa e salita col cambio d'arma: tutto il rig esce sotto il bordo dello schermo e rientra.
+func _lower(_delta: float) -> void:
+	var e := _swap * _swap
+	if e <= 0.0: return
+	rig.position += Vector3(0.02, -0.30, 0.06) * e
+	rig.rotation.x -= 0.7 * e
 
 
 ## Mani vuote: il ciclo di corsa fa pompare le braccia col passo vero (distanza percorsa), lento e basso camminando.
@@ -663,7 +924,7 @@ func _tick_empty(delta: float) -> void:
 	if grounded:
 		_run_phase += speed * delta / (SPRINT_STRIDE if player.sprinting else WALK_STRIDE * 0.9)
 	var want := 0.0
-	if _inter != "": want = 1.0
+	if _inter != "" or pda_w > 0.0: want = 1.0
 	elif player.sprinting and speed > 1.0: want = 1.0
 	elif speed > 0.5 and grounded: want = 0.42
 	_empty_show = move_toward(_empty_show, want, delta * (3.0 if want > _empty_show else 1.6))
@@ -678,11 +939,15 @@ func _tick_empty(delta: float) -> void:
 		_mix(pose, ip, smoothstep(0.0, 1.0, _inter_w))
 		if _inter_t >= il: _inter = ""
 	for b in pose:
-		skeleton.set_bone_pose_rotation(b, pose[b][0])
-		if pose[b][1] != null: skeleton.set_bone_pose_position(b, pose[b][1])
+		_put_rot(b, pose[b][0], PRIO_CLIP, "clip")
+		if pose[b][1] != null: _put_pos(b, pose[b][1], PRIO_CLIP, "clip")
+	_last_pose = pose
+	_free_left(delta)
 	_lift_left()
+	_flush()
 	_leg_rig.visible = false
 	_feel(delta, speed, grounded)
+	_lower(delta)
 	var s := smoothstep(0.0, 1.0, _empty_show)
 	rig.position += Vector3(0.05 * (1.0 - s), lerpf(-0.42, 0.0, s) + sin(clock * 1.9) * 0.004, 0.03 * (1.0 - s))
 	rig.rotation += Vector3(lerpf(-0.45, 0.0, s), 0, 0)
@@ -697,7 +962,7 @@ func _lift_left() -> void:
 	var w := smoothstep(0.0, 1.0, _inter_w) if _inter != "" else 0.0
 	if w <= 0.0 and _motion: return
 	var parent := skeleton.get_bone_global_pose(skeleton.get_bone_parent(shoulder)).basis
-	skeleton.set_bone_pose_position(shoulder, base + parent.inverse() * (INTER_LIFT * w))
+	_put_pos(shoulder, base + parent.inverse() * (INTER_LIFT * w), PRIO_LIFT, "spalla_su")
 	skeleton.force_update_all_bone_transforms()
 
 
@@ -749,6 +1014,8 @@ func _feel(delta: float, speed: float, grounded: bool) -> void:
 	if _inter != "":
 		rig.position += Vector3(0.0, -0.025, 0.01) * _inter_w     # l'arma si abbassa un poco mentre la sinistra lavora
 	rig.rotation = bob_rot + Vector3(-0.06 * _kick + _sway_p.y * 1.6 - 0.04 * _air + _land_p * 0.8, _sway_p.x * 2.2, -_sway_p.x * 1.4 + 0.035 * _tilt)
+	# La scossa della camera (molla a passo fisso in camera_rig) arriva anche alle braccia, a metà.
+	rig.rotation += Vector3(player.rig.shake_p.y, 0.0, player.rig.shake_p.x) * SHAKE_VIEWMODEL
 	_weight(delta)
 
 
@@ -788,6 +1055,7 @@ func _weight(delta: float) -> void:
 	var aim: float = smoothstep(0.0, 1.0, _ads)
 	if not _motion: rig.position += ADS_SHIFT.get(set_name, Vector3(-0.1, 0.05, 0.02)) * aim
 	player.rig.aim_amount = aim
+	_update_spread(get_process_delta_time())
 	if _motion and not _parts.is_empty():
 		# Carrello: indietro allo sparo, bloccato aperto a caricatore vuoto (pompa, leva e otturatore li muove Wep_Fire).
 		var empty: bool = player.magazine <= 0 and player.reload_left <= 0.0 and not ToolMotion.WEAPONS[weapon].has("cycle")

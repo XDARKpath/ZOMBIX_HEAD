@@ -8,6 +8,8 @@ signal attack_rejected(reason: String)
 signal charge_started
 ## Colpo di arma da fuoco, con il punto colpito: bossolo, vampa e scia li fa fp_arms.gd.
 signal shot(at: Vector3)
+## Colpo d'arma da fuoco andato a segno (per chi spara: hitmarker e suono). Sui client lo manda l'host.
+signal hit_confirmed(zone: String, killed: bool)
 
 const Balance = preload("res://autoload/balance.gd")
 const Weapon = preload("res://weapons/melee/axe.tres")
@@ -76,8 +78,17 @@ var ads_forced := false
 ## Parata: block_forced la impone (prove), remote_block è quella che arriva dalla rete per chi non è il giocatore locale.
 var block_forced := false
 var remote_block := false
+## Mira di chi non è il giocatore locale (dalla rete): stringe la dispersione anche sull'host.
+var remote_aim := false
+## Dispersione che sale a ogni colpo e torna giù da sola (rad).
+var bloom := 0.0
 # Colpo prenotato mentre finisce il precedente: la combo non si perde per un clic un po' in anticipo.
 var _queued := false
+## Sull'host, colpi di un client arrivati mentre il precedente non era finito (al massimo due): partono in fila.
+var remote_queue := 0
+
+func queue_remote() -> void:
+	remote_queue = mini(remote_queue + 1, 2)
 var _clock := 0.0
 var _last_end := -10.0
 var _last_dir := Vector3.ZERO
@@ -112,7 +123,9 @@ func _physics_process(delta: float) -> void:
 	# Parata con il tasto destro (ascia e pala): l'ascia di traverso davanti al petto.
 	var guard_wanted: bool = remote_block if not player.local_control else (block_forced or (player.controls_enabled and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)))
 	blocking = guard_wanted and _melee_in_hand() and not attacking and not charging
-	ads = ads_forced or (Arsenal.is_gun(player.equipped) and player.local_control and player.controls_enabled and player.reload_left <= 0.0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT))
+	var aim_wanted: bool = (player.controls_enabled and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)) if player.local_control else remote_aim
+	ads = ads_forced or (Arsenal.is_gun(player.equipped) and aim_wanted and player.reload_left <= 0.0)
+	bloom *= exp(-delta * 5.0)
 	if not attacking:
 		# Le armi automatiche sparano finché tieni premuto.
 		if player.local_control and player.controls_enabled and Input.is_action_pressed("attack") and Arsenal.def(player.equipped).get("auto", false) and player.reload_left <= 0.0 and player.magazine > 0:
@@ -120,6 +133,10 @@ func _physics_process(delta: float) -> void:
 			if begin_charge(): release_attack()      # passa da charge/release: l'host riceve ogni colpo del client
 		if _queued:
 			_queued = false
+			if begin_charge(): release_attack()
+		elif remote_queue > 0 and not player.local_control:
+			remote_queue -= 1
+			charging = false
 			if begin_charge(): release_attack()
 		if player.local_control and player.controls_enabled and Input.is_action_just_pressed("attack") and not blocking:
 			begin_charge()
@@ -152,7 +169,8 @@ func begin_charge() -> bool:
 	if player.equipped == "" or player.equipped.begins_with("item_"):
 		return false
 	var gun := Arsenal.is_gun(player.equipped)
-	var interrupt: bool = gun and player.reload_left > 0 and player.magazine > 0 and player.equipped in Arsenal.SHELL_RELOAD
+	# Con colpi nel caricatore il grilletto interrompe qualunque ricarica (prima solo pompa e leva): l'arma torna pronta.
+	var interrupt: bool = gun and player.reload_left > 0 and player.magazine > 0
 	if player.reload_left > 0 and not interrupt:
 		return false
 	# Grilletto a vuoto (cilecca + ricarica) o pompa interrotta: lo decide subito perform_attack.
@@ -204,8 +222,8 @@ func perform_attack(charged: bool) -> bool:
 			attack_rejected.emit("Riprendi fiato.")
 			return false
 		return _start_tool(charged, cost)
-	if player.reload_left>0 and tier=="gun" and player.magazine>0 and player.equipped in Arsenal.SHELL_RELOAD:
-		player.reload_left=0      # pompa e leva: il grilletto interrompe la ricarica, il colpo parte al clic dopo
+	if player.reload_left>0 and tier=="gun" and player.magazine>0:
+		player.reload_left=0      # il grilletto interrompe la ricarica, il colpo parte al clic dopo
 		return false
 	if player.seated or player.reload_left>0:return false
 	if tier=="gun" and player.magazine<=0:
@@ -435,6 +453,7 @@ func pose() -> float:
 	return lerpf(1.4, 0, clampf((attack_time - active_windup - active_seconds) / active_recovery, 0, 1))
 
 func cancel() -> void:
+	remote_queue = 0
 	charging = false
 	attacking = false
 	blocking = false
@@ -452,6 +471,31 @@ func _hit_stop() -> void:
 func _exit_tree() -> void:
 	Engine.time_scale = 1.0
 
+## Quanto si allarga il colpo adesso (rad, raggio del cono): base dell'arma, mira, passo, salto e colpi ravvicinati.
+## La mira si fonde col valore addolcito delle braccia (aim_amount), così la precisione cresce mentre l'arma sale.
+func gun_spread() -> float:
+	var base: float = float(Arsenal.gun(player.equipped).spread)
+	var moving: float = clampf(Vector2(player.velocity.x, player.velocity.z).length() / 4.0, 0.0, 1.0)
+	var air: float = 0.0 if player.is_on_floor() else 1.0
+	var aim: float = (1.0 if ads else 0.0)
+	if player.local_control and ads: aim = maxf(player.rig.aim_amount, 0.35)
+	var hip: float = base + 0.014 * moving + 0.035 * air + bloom
+	var aimed: float = base * 0.3 + 0.004 * moving + 0.02 * air + bloom * 0.4
+	return lerpf(hip, aimed, aim)
+
+
+## Direzione dentro un cono di raggio `spread` (rad), uniforme sul disco: niente angoli più larghi in diagonale.
+static func _cone(look: Vector3, spread: float) -> Vector3:
+	if spread <= 0.0: return look
+	var side: Vector3 = look.cross(Vector3.UP)
+	if side.length() < 0.01: side = look.cross(Vector3.RIGHT)
+	side = side.normalized()
+	var up: Vector3 = side.cross(look).normalized()
+	var r: float = tan(spread) * sqrt(randf())
+	var a: float = randf() * TAU
+	return (look + side * cos(a) * r + up * sin(a) * r).normalized()
+
+
 ## Il colpo vero di un'arma da fuoco: pallini, perforazione, fulmine, fuoco, esplosione o vento, secondo l'arma.
 func _gun_shot() -> void:
 	if _shot_done: return
@@ -459,8 +503,8 @@ func _gun_shot() -> void:
 	var stats: Dictionary = Arsenal.gun(player.equipped)
 	var origin: Vector3 = player.global_position + Vector3.UP * player.eye_height
 	var look: Vector3 = Basis.from_euler(Vector3(player.rig.pitch, player.rig.yaw, 0)) * Vector3.FORWARD
-	var moving: float = clampf(Vector2(player.velocity.x, player.velocity.z).length() / 4.0, 0.0, 1.0)
-	var spread: float = float(stats.spread) * (0.3 if ads else 1.0) + (0.0 if ads else 0.012 * moving)
+	var spread: float = gun_spread()
+	bloom = minf(bloom + float(stats.spread) * 0.6 + 0.003, 0.05)
 	var fx: String = str(stats.get("fx", ""))
 	last_ends.clear()
 	if fx == "blast":
@@ -475,7 +519,7 @@ func _gun_shot() -> void:
 		shot.emit(last_ends[0])
 		return
 	for i in int(stats.get("pellets", 1)):
-		var way: Vector3 = (look + Vector3(randf_range(-spread, spread), randf_range(-spread, spread), randf_range(-spread, spread))).normalized()
+		var way: Vector3 = _cone(look, spread)
 		var skip: Array = [player.get_rid()]
 		var end: Vector3 = origin + way * float(stats.reach)
 		for through in int(stats.get("pierce", 1)):
@@ -496,8 +540,11 @@ func _gun_hit(victim: Node, zone: String, way: Vector3, stats: Dictionary, fx: S
 	if not victim.receive_hit(zone, float(stats.dmg), way * float(stats.force), player.equipped, false): return
 	hit_ids[victim.get_instance_id()] = true
 	impact.emit(victim, false)
-	AudioManager.weapon_hit(player.equipped, zone, false)
-	player.rig.add_shake(0.35)
+	var killed: bool = victim.get("dead") == true
+	if player.local_control:
+		AudioManager.weapon_hit(player.equipped, zone, false)
+		player.rig.add_shake(0.35)
+	hit_confirmed.emit(zone, killed)
 	match fx:
 		"burn": _burn(victim)
 		"bleed": _bleed(victim, zone)

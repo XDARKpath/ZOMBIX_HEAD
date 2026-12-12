@@ -171,6 +171,10 @@ func _begin_play() -> void:
 			body.set_physics_process(false)
 		body.died.connect(func() -> void: _respawn(body))
 		body.melee.attack_started.connect(func(_heavy: bool) -> void: _noise(body))
+		# Colpo a segno del compagno: deciso qui (host), confermato a lui per hitmarker e suono.
+		if multiplayer.is_server():
+			var peer: int = id
+			body.melee.hit_confirmed.connect(func(zone: String, killed: bool) -> void: _confirm_hit(peer, zone, killed))
 		actors[id] = body
 		index += 1
 	if not Session.online or multiplayer.is_server(): _spawn_targets()
@@ -274,7 +278,7 @@ func _process(delta: float) -> void:
 			if multiplayer.is_server(): _send_snapshot()
 			else:
 				var movement := Input.get_vector("move_left","move_right","move_forward","move_back") if not ui_open else Vector2.ZERO
-				input_packet.rpc_id(1,movement,player.rig.yaw,Input.is_action_pressed("sprint") and not ui_open,Input.is_action_pressed("crouch") if not ui_open else player.crouching,player.rig.pitch,player.melee.blocking)
+				input_packet.rpc_id(1,movement,player.rig.yaw,Input.is_action_pressed("sprint") and not ui_open,Input.is_action_pressed("crouch") if not ui_open else player.crouching,player.rig.pitch,player.melee.blocking,player.melee.ads)
 
 ## Sui client gli altri giocatori e gli infetti arrivano 20 volte al secondo: qui si muovono a ogni fotogramma,
 ## proseguendo con la loro velocità fino al prossimo pacchetto. Senza, da fuori si vedono andare a scatti.
@@ -313,11 +317,38 @@ func _local_attack(_heavy: bool) -> void:
 	_send_action("release")
 	if not Session.online or multiplayer.is_server(): _noise(player)
 
+## Un colpo a segno per fotogramma e per giocatore basta (i pallini della doppietta sono tanti).
+var _confirmed_at := {}
+func _confirm_hit(peer: int, zone: String, killed: bool) -> void:
+	var frame := Engine.get_physics_frames()
+	if not killed and _confirmed_at.get(peer, -1) == frame: return
+	_confirmed_at[peer] = frame
+	if peer in Session.connected_peers(): hit_confirm.rpc_id(peer, zone, killed)
+
+@rpc("authority","call_remote","reliable")
+func hit_confirm(zone: String, killed: bool) -> void:
+	AudioManager.weapon_hit(player.equipped, zone, false)
+	player.melee.hit_confirmed.emit(zone, killed)
+
+## Ogni azione del client ha un numero: l'host risponde con action_ack, e un colpo rifiutato si annulla qui senza impatto.
+var action_seq := 0
+var _release_seq := {}       # seq -> sì, finché l'host non risponde
+
 func _send_action(action: String) -> void:
-	if Session.online and not multiplayer.is_server() and started: action_packet.rpc_id(1,action,player.rig.yaw,player.rig.pitch)
+	if Session.online and not multiplayer.is_server() and started:
+		action_seq += 1
+		if action == "release": _release_seq[action_seq] = Time.get_ticks_msec()
+		action_packet.rpc_id(1,action,player.rig.yaw,player.rig.pitch,action_seq)
+
+@rpc("authority","call_remote","reliable")
+func action_ack(seq: int, ok: bool) -> void:
+	if not _release_seq.has(seq): return
+	_release_seq.erase(seq)
+	# Rifiutato (ricarica, morto, senza fiato): il colpo già partito qui torna in guardia, niente suono d'impatto.
+	if not ok and player.melee.attacking: player.melee.cancel()
 
 @rpc("any_peer","call_remote","unreliable_ordered")
-func input_packet(movement: Vector2, yaw: float, sprint: bool, crouch: bool=false, pitch:float=0, guard:bool=false) -> void:
+func input_packet(movement: Vector2, yaw: float, sprint: bool, crouch: bool=false, pitch:float=0, guard:bool=false, aim:bool=false) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if not multiplayer.is_server() or not started or not actors.has(id) or not movement.is_finite() or not is_finite(yaw) or not is_finite(pitch): return
 	var body: CharacterBody3D = actors[id]
@@ -325,28 +356,38 @@ func input_packet(movement: Vector2, yaw: float, sprint: bool, crouch: bool=fals
 	body.network_sprint = sprint
 	body.network_crouch = crouch
 	body.melee.remote_block = guard
+	body.melee.remote_aim = aim
 	body.rig.yaw = wrapf(yaw,-PI,PI)
 	body.rig.pitch = clampf(pitch,-1.4,1.4)
 	body.input_age = 0
 
 @rpc("any_peer","call_remote","reliable")
-func action_packet(action: String,yaw:float=0,pitch:float=0) -> void:
+func action_packet(action: String,yaw:float=0,pitch:float=0,seq:int=0) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if not multiplayer.is_server() or not started or not actors.has(id): return
 	var body: CharacterBody3D = actors[id]
 	if body.seated or not is_finite(yaw) or not is_finite(pitch): return
 	body.rig.yaw=wrapf(yaw,-PI,PI);body.rig.pitch=clampf(pitch,-1.4,1.4)
+	var ok := true
 	match action:
-		"charge": body.melee.begin_charge()
-		"release": body.melee.release_attack()
+		"charge":
+			# Mentre qui il colpo precedente non è ancora finito (rete un po' in ritardo) decide il "release" che segue.
+			if not body.melee.attacking: body.melee.begin_charge()
+		"release":
+			# Il colpo arriva prima che qui finisca il precedente: in coda, parte appena finisce. Prima andava perso.
+			if body.melee.attacking or body.melee.remote_queue > 0: body.melee.queue_remote()
+			else:
+				if not body.melee.charging: body.melee.begin_charge()
+				ok = body.melee.release_attack() or body.melee.attacking
 		"dodge": body.try_dodge(body.rig.movement_direction(body.network_move))
 		"jump": body.try_jump()
+	if action == "release" and seq > 0: action_ack.rpc_id(id, seq, ok)
 
 func _send_snapshot() -> void:
 	var people: Array = []
 	for id in actors:
 		var body: CharacterBody3D = actors[id]
-		people.append([id,body.position,body.visual.rotation.y,body.velocity,body.health,body.stamina,body.dead,body.melee.attacking,body.melee.attack_time,body.melee.charged_attack,body.dodging,body.dodge_elapsed,body.crouching,body.equipped,body.magazine,body.reload_left,body.credits,body.carried_heads,body.owned,body.items,body.hotbar,body.slot,body.status.packed(),body.melee.blocking,body.rig.pitch,body.melee.attack_clip,body.melee.charging,body.melee.charge_time,body.is_on_floor()])
+		people.append([id,body.position,body.visual.rotation.y,body.velocity,body.health,body.stamina,body.dead,body.melee.attacking,body.melee.attack_time,body.melee.charged_attack,body.dodging,body.dodge_elapsed,body.crouching,body.equipped,body.magazine,body.reload_left,body.credits,body.carried_heads,body.owned,body.items,body.hotbar,body.slot,body.status.packed(),body.melee.blocking,body.rig.pitch,body.melee.attack_clip,body.melee.charging,body.melee.charge_time,body.is_on_floor(),body.melee.ads])
 	var enemies: Array = []
 	for body in targets:
 		if is_instance_valid(body): enemies.append([body.network_id,body.position,body.rotation.y,body.velocity,body.health,body.dead,int(body.state),body.visual.rotation.x,body.visual.position.y,body.stagger,body.attack_clock,body.kind,body.max_health,body.crawling,body.beheaded,body.death_style,body.death_clock,body.attack_clip,body.attack_serial,body.alert_time,body.reaction,body.reaction_time,body.hit_serial,body.hit_zone,body.hit_dir,body.hit_power,body.custom_skin,body.boss_weapon,body.anim_scale,body.title,body.injury_pack()])
@@ -369,8 +410,11 @@ func snapshot(people: Array, enemies: Array, count: int) -> void:
 			_net_place(body,row[1],row[2])
 			body.velocity = row[3]
 			if row.size()>28: body.set_meta("airborne",not row[28])
+			# Il tempo del colpo avanza qui con il delta (melee_controller): lo snapshot lo corregge solo se scarta
+			# di più di 0,05 s o se il colpo è nuovo. Prima tornava indietro a ogni pacchetto e l'arco andava a scatti.
+			if not body.melee.attacking or not row[7] or absf(body.melee.attack_time - float(row[8])) > 0.05:
+				body.melee.attack_time = row[8]
 			body.melee.attacking = row[7]
-			body.melee.attack_time = row[8]
 			body.melee.charged_attack = row[9]
 			var timing: Array = preload("res://weapons/zx_arsenal.gd").timing(row[13], row[9], 0)
 			body.melee.active_windup = timing[0]
@@ -379,9 +423,13 @@ func snapshot(people: Array, enemies: Array, count: int) -> void:
 			body.dodging = row[10]
 			body.dodge_elapsed = row[11]
 			body._animate(0.05)
-		body.equipped=row[13];body.magazine=row[14];body.reload_left=row[15];body.credits=row[16];body.owned.assign(row[18])
+		# Tasca predetta in attesa della risposta dell'host (survival_rules._predict_slot): arma, colpi e tasca restano i suoi.
+		var predicted: bool = local and get("survival") != null and get("survival").slot_predicted()
+		if not predicted: body.equipped=row[13];body.magazine=row[14];body.reload_left=row[15]
+		body.credits=row[16];body.owned.assign(row[18])
 		if row.size()>21:
-			body.items=row[19].duplicate();body.hotbar.assign(row[20]);body.slot=row[21]
+			body.items=row[19].duplicate();body.hotbar.assign(row[20])
+			if not predicted: body.slot=row[21]
 		if row.size()>23:
 			body.status.unpack(row[22])
 			if not local:
@@ -389,6 +437,7 @@ func snapshot(people: Array, enemies: Array, count: int) -> void:
 				body.rig.pitch=row[24]
 				if row.size()>25: body.melee.attack_clip=row[25]
 				if row.size()>27: body.melee.charging=row[26];body.melee.charge_time=row[27]   # arco teso e carica dell'ascia visti dagli altri
+				if row.size()>29: body.melee.remote_aim=row[29]
 		body.health = row[4]
 		body.stamina = row[5]
 		body.dead = row[6]

@@ -279,7 +279,7 @@ const GUN_BASIS := Basis(Vector3(1, 0, 0), Vector3(0, 0, 1), Vector3(0, -1, 0))
 const GUN_OFFSET := Vector3(0, 0.025, 0.045)
 const AXE_OFFSET := Vector3(0, -0.12, 0)
 ## Quanto manico resta sotto la mano destra.
-const TAIL := {"heavy": 0.34, "sword": 0.20, "katana": 0.20, "blade": 0.07, "blunt": 0.09, "knife": 0.05}
+const TAIL := {"axe": 0.21, "heavy": 0.34, "sword": 0.20, "katana": 0.20, "blade": 0.07, "blunt": 0.09, "knife": 0.05}
 const FINGERS := {"axe": "Axe2H_Idle", "heavy": "Axe2H_Idle", "sword": "Sword_Idle", "katana": "Sword_Idle", "blade": "Melee1H_Idle", "blunt": "Melee1H_Idle", "knife": "Knife_Idle",
 	"pistol": "Pistol_Idle", "smg": "Rifle_Idle", "rifle": "Rifle_Idle", "hip": "Rifle_Idle"}
 const EQUIP_SECONDS := 0.42
@@ -467,7 +467,7 @@ func grip(side: String) -> Dictionary:
 		if side == "r": return right
 		if h.lk == "wrap":
 			# Niente astina: la sinistra chiude da sotto e da sinistra le dita della destra e la parte libera dell'impugnatura.
-			return {"c": right.c + Vector3(-0.017, 0.006, -0.03), "t": right.t, "f": right.f}
+			return {"c": right.c + Vector3(-0.017, 0.006, -0.03), "t": right.t, "f": (right.f as Vector3) + Vector3(0.12, 0, 0)}
 		# Palmo sotto la superficie, dita che salgono sul fianco destro. Pompa e leva spostano l'appoggio (left_shift).
 		return {"c": to_hand(h.l) + Vector3(0, 0, -PALM_DEPTH), "t": Vector3(0, 1, 0), "f": Vector3(1, 0, 0.6)}
 	if side == "r":

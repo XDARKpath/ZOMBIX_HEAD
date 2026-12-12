@@ -14,12 +14,13 @@ const HITS := {"Player_Axe_Swing_Horizontal": [13, 17], "Player_Axe_Swing_Back":
 ## Lame che staccano la testa: ascia, spade e machete. Il coltello taglia ma non decapita.
 const BLADES := ["fire_axe", "katana", "longsword", "machete", "runic_axe", "spartan_sword"]
 static var _curves := {}
-## Ogni arma da fuoco è un'arma diversa: danno, dispersione, gittata, pausa fra i colpi, pallini, effetto sul bersaglio, suono.
+## Danno al secondo coerente col prezzo (2026-11-30): il fucile a leva (380 CR) era sotto pistola e revolver, lo sparachiodi
+## sotto la pistola. Ogni arma da fuoco è un'arma diversa: danno, dispersione, gittata, pausa fra i colpi, pallini, effetto sul bersaglio, suono.
 const GUNS := {
 	"pistol": {"dmg": 30.0, "spread": 0.014, "reach": 55.0, "wait": 0.22, "force": 0.5, "vol": -6.0},
 	"revolver": {"dmg": 62.0, "spread": 0.01, "reach": 60.0, "wait": 0.6, "force": 2.2, "vol": -4.0},
 	"flare_gun": {"dmg": 14.0, "spread": 0.012, "reach": 45.0, "wait": 0.7, "force": 0.8, "fx": "burn", "vol": -7.0},
-	"nailgun": {"dmg": 13.0, "spread": 0.02, "reach": 28.0, "wait": 0.1, "force": 0.2, "fx": "bleed", "vol": -12.0},
+	"nailgun": {"dmg": 16.0, "spread": 0.02, "reach": 28.0, "wait": 0.1, "force": 0.2, "fx": "bleed", "vol": -12.0},
 	"smg": {"dmg": 15.0, "spread": 0.03, "reach": 40.0, "wait": 0.04, "force": 0.25, "vol": -9.0},
 	"assault_rifle": {"dmg": 24.0, "spread": 0.018, "reach": 70.0, "wait": 0.06, "force": 0.5, "vol": -7.0},
 	"lmg": {"dmg": 22.0, "spread": 0.03, "reach": 70.0, "wait": 0.04, "force": 0.8, "vol": -7.0},
@@ -27,7 +28,7 @@ const GUNS := {
 	"tesla_rifle": {"dmg": 18.0, "spread": 0.006, "reach": 26.0, "wait": 0.1, "force": 0.3, "fx": "chain", "chain": 3, "vol": -9.0},
 	"pump_shotgun": {"dmg": 13.0, "spread": 0.07, "reach": 24.0, "wait": 0.8, "force": 1.0, "pellets": 8, "vol": -4.0},
 	"sawn_off": {"dmg": 15.0, "spread": 0.13, "reach": 14.0, "wait": 0.3, "force": 1.4, "pellets": 10, "vol": -3.0},
-	"lever_rifle": {"dmg": 58.0, "spread": 0.006, "reach": 90.0, "wait": 0.7, "force": 2.0, "vol": -5.0},
+	"lever_rifle": {"dmg": 58.0, "spread": 0.006, "reach": 90.0, "wait": 0.5, "force": 2.0, "vol": -5.0},
 	"crossbow": {"dmg": 75.0, "spread": 0.0, "reach": 60.0, "wait": 1.1, "force": 1.5, "fx": "bleed", "vol": -8.0},
 	"grenade_launcher": {"dmg": 95.0, "spread": 0.0, "reach": 60.0, "wait": 0.9, "force": 6.0, "fx": "blast", "radius": 4.5, "vol": -6.0},
 	"leaf_blower": {"dmg": 0.0, "spread": 0.0, "reach": 10.0, "wait": 0.03, "force": 9.0, "fx": "wind", "vol": -12.0},
