@@ -31,6 +31,9 @@ const BLADES := ["axe", "fire_axe", "machete", "katana", "longsword", "runic_axe
 const CONTACT := {"Z_Attack_Overhead_Smash": 1.40, "Z_Attack_Swipe_R": 0.72, "Z_Attack_Swipe_L": 0.70, "Z_Attack_Headbutt": 0.70,
 	"Z_Attack_Jab": 0.66, "Z_Attack_Leap": 0.50, "Z_Tank_Swipe": 0.68, "Z_Tank_Punch": 0.30}
 const SKULL_HP := 70.0
+## Avviso minimo prima di ogni colpo (s): sotto ~0,4 s non si legge, si indovina. Il windup resta quello di prima (stesso
+## ritmo): si anticipa solo l'avviso, e da lì il boss non mira più, così quello che si vede a terra è dove colpisce.
+const WARN_LEAD := 0.4
 const MAX_ADDS := 4
 const PLATE_HP := 110.0
 # Gli stessi numeri di State in enemies/zombie_ai.gd.
@@ -414,6 +417,11 @@ func _options_carceriere(dist: float) -> Array:
 	]
 
 
+## Quando far comparire l'avviso perché duri almeno WARN_LEAD prima del colpo.
+static func _mark(windup: float) -> float:
+	return maxf(0.0, windup - WARN_LEAD)
+
+
 ## Fa partire un colpo per nome (lo usano anche i test).
 func begin(id: String) -> void:
 	last_moves.append(id)
@@ -738,8 +746,9 @@ func _m_sweep() -> void:
 	var angle := 2.5
 	var windup: float = 0.78 - phase * 0.06
 	# L'avviso si riempie proprio sul colpo anche nelle fasi veloci (prima finiva dopo il danno).
-	_start("sweep", "Z_Tank_Swipe", windup, {"cooldown": 3.0, "aim_until": 0.32, "steps": [[0.33, func() -> void:
-			fx("warn", host.global_position, {"shape": "cone", "yaw": host.rotation.y, "angle": angle, "r": 5.4, "t": windup - 0.33})],
+	var mark: float = minf(0.33, _mark(windup))
+	_start("sweep", "Z_Tank_Swipe", windup, {"cooldown": 3.0, "aim_until": minf(0.32, mark), "steps": [[mark, func() -> void:
+			fx("warn", host.global_position, {"shape": "cone", "yaw": host.rotation.y, "angle": angle, "r": 5.4, "t": windup - mark})],
 			[windup, func() -> void:
 				_hit_cone(host.global_position, host.rotation.y, 5.4, angle, 22.0, 9.0, {"shake": 0.6})
 				_slash(5.4, angle, "fire" if style == "capomacello" else "danger", 0.0, 0.5)
@@ -877,10 +886,12 @@ func _fire_burst(spot: Vector3) -> void:
 ## Tre colpi di mannaia che ti inseguono; l'ultimo spacca terra.
 func _m_combo(step: int) -> void:
 	var clips := ["Z_Attack_Swipe_R", "Z_Attack_Swipe_L", "Z_Attack_Overhead_Smash"]
-	var windup: float = [0.58, 0.46, 0.72][step] * (1.0 - phase * 0.08)
+	# Mai sotto l'avviso minimo: in fase 3 il secondo colpo andava a 0,386 s (+0,014 s, il ritmo non cambia).
+	var windup: float = maxf([0.58, 0.46, 0.72][step] * (1.0 - phase * 0.08), WARN_LEAD)
 	var last: bool = step == 2
-	var opts := {"cooldown": 3.2, "lunge": 4.2 if not last else 5.2, "total": windup + (0.32 if not last else 0.7), "aim_until": windup * 0.72, "steps": [[windup * 0.45, func() -> void:
-			fx("warn", host.global_position, {"shape": "cone", "yaw": host.rotation.y, "angle": 1.5 if not last else 1.1, "r": 3.7 if not last else 4.3, "t": windup * 0.55, "color": "blood"})],
+	var mark: float = minf(windup * 0.45, _mark(windup))
+	var opts := {"cooldown": 3.2, "lunge": 4.2 if not last else 5.2, "total": windup + (0.32 if not last else 0.7), "aim_until": mark, "steps": [[mark, func() -> void:
+			fx("warn", host.global_position, {"shape": "cone", "yaw": host.rotation.y, "angle": 1.5 if not last else 1.1, "r": 3.7 if not last else 4.3, "t": windup - mark, "color": "blood"})],
 			[windup, func() -> void:
 				_hit_cone(host.global_position, host.rotation.y, 3.7 if not last else 4.3, 1.5 if not last else 1.1, 13.0 if not last else 24.0, 5.0 if not last else 9.0, {"bleed": 4.0, "shake": 0.5, "heavy": last, "up": 1.0 if not last else 3.0})
 				Fx._sound(world, "swing_blade", host.global_position, 3.0, 0.8)
@@ -895,8 +906,9 @@ func _m_combo(step: int) -> void:
 
 ## Chi para si prende un calcio in pieno: la parata non basta contro di lui.
 func _m_guardbreak() -> void:
-	_start("guardbreak", "Z_Tank_Punch", 0.42, {"cooldown": 5.0, "lunge": 4.5, "steps": [[0.18, func() -> void:
-			fx("warn", host.global_position, {"shape": "cone", "yaw": host.rotation.y, "angle": 1.2, "r": 3.2, "t": 0.24, "color": "steel"})],
+	var mark: float = _mark(0.42)
+	_start("guardbreak", "Z_Tank_Punch", 0.42, {"cooldown": 5.0, "lunge": 4.5, "aim_until": mark, "steps": [[mark, func() -> void:
+			fx("warn", host.global_position, {"shape": "cone", "yaw": host.rotation.y, "angle": 1.2, "r": 3.2, "t": 0.42 - mark, "color": "steel"})],
 			[0.42, func() -> void:
 				_slash(3.2, 0.9, "steel", 0.0, 0.7)
 				Fx._sound(world, "weapon_hit_guard", host.global_position, 4.0, 0.6)
@@ -912,11 +924,12 @@ func _m_guardbreak() -> void:
 ## Carica lungo una linea decisa in anticipo. Finisce contro un muro o una barricata? Resta stordito.
 func _m_charge() -> void:
 	var windup: float = 0.82 - phase * 0.08
-	_start("charge", "Z_Scream", windup, {"cooldown": 5.0, "aim_until": windup * 0.6, "steps": [[windup * 0.6, func() -> void:
-			var aim: Vector3 = _predict(windup * 0.4 + 0.5)
+	var mark: float = minf(windup * 0.6, _mark(windup))
+	_start("charge", "Z_Scream", windup, {"cooldown": 5.0, "aim_until": mark, "steps": [[mark, func() -> void:
+			var aim: Vector3 = _predict(windup - mark + 0.5)
 			var way: Vector3 = (aim - host.global_position) * Vector3(1, 0, 1)
 			if way.length_squared() > 0.1: host.rotation.y = atan2(-way.x, -way.z)
-			fx("warn", host.global_position, {"shape": "line", "yaw": host.rotation.y, "len": 22.0, "width": 2.6, "t": windup * 0.4, "color": "blood"})],
+			fx("warn", host.global_position, {"shape": "line", "yaw": host.rotation.y, "len": 22.0, "width": 2.6, "t": windup - mark, "color": "blood"})],
 			[windup, func() -> void:
 				move["rush"] = true
 				move["rush_left"] = 1.7
@@ -965,9 +978,10 @@ func _run_rush(delta: float) -> void:
 func _m_hook() -> void:
 	var windup := 0.78
 	var yaw_lock := [0.0]
-	_start("hook", "Z_Attack_Jab", windup, {"cooldown": 5.5, "aim_until": 0.42, "total": 1.05, "steps": [[0.42, func() -> void:
+	var mark: float = minf(0.42, _mark(windup))
+	_start("hook", "Z_Attack_Jab", windup, {"cooldown": 5.5, "aim_until": mark, "total": 1.05, "steps": [[mark, func() -> void:
 			yaw_lock[0] = host.rotation.y
-			fx("warn", host.global_position, {"shape": "line", "yaw": yaw_lock[0], "len": 17.0, "width": 1.5, "t": windup - 0.42, "color": "steel"})],
+			fx("warn", host.global_position, {"shape": "line", "yaw": yaw_lock[0], "len": 17.0, "width": 1.5, "t": windup - mark, "color": "steel"})],
 			[windup, func() -> void:
 				var way := Vector3(-sin(yaw_lock[0]), 0, -cos(yaw_lock[0]))
 				var hand: Vector3 = host.global_position + Vector3.UP * 2.0
@@ -997,8 +1011,9 @@ func _m_hook() -> void:
 func _m_cleaver() -> void:
 	var windup := 0.68
 	var flight := 0.62
-	_start("cleaver", "Z_Attack_Swipe_R", windup, {"cooldown": 7.5, "aim_until": 0.34, "hold": flight * 2.0, "total": windup + 0.2, "steps": [[0.34, func() -> void:
-			fx("warn", host.global_position, {"shape": "line", "yaw": host.rotation.y, "len": 15.0, "width": 1.9, "t": windup - 0.34, "color": "blood"})],
+	var mark: float = minf(0.34, _mark(windup))
+	_start("cleaver", "Z_Attack_Swipe_R", windup, {"cooldown": 7.5, "aim_until": mark, "hold": flight * 2.0, "total": windup + 0.2, "steps": [[mark, func() -> void:
+			fx("warn", host.global_position, {"shape": "line", "yaw": host.rotation.y, "len": 15.0, "width": 1.9, "t": windup - mark, "color": "blood"})],
 			[windup, func() -> void:
 				var way := -host.global_basis.z
 				var from: Vector3 = host.global_position + Vector3.UP * 1.5

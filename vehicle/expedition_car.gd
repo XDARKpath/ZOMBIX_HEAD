@@ -13,10 +13,39 @@ const WHEELBASE:=2.04
 const MAX_STEER:=deg_to_rad(25.4)
 ## Obiettivo raggio ~11 m a 24 m/s: atan(2,04 / 11) = 10,5° = 25,4° × (1 − 0,59).
 const STEER_FADE:=0.59
-## Obiettivo frenata: S a 16 m/s² (da 24 m/s ~18 m), più forte del rilascio (12 m/s²).
-const BRAKE:=16.0
+## Fisica per unità di massa (tutto in m/s²). Nessun valore da altri giochi: velocità massima del gioco,
+## geometria del Ranger e valori da manuale di dinamica del veicolo, ognuno con la sua origine.
+const G:=9.8
+## Aderenza gomma-asfalto asciutto μ ≈ 0,9 (manuale): limite di frenata, curva e spunto.
+const GRIP:=0.9
+## S frena al limite di aderenza: 0,9 g = 8,8 m/s² (da 24 m/s ~33 m, come un fuoristrada vero).
+const BRAKE:=GRIP*G
+## Resistenza al rotolamento di gomme da fuoristrada: 0,015 g.
+const ROLL_RES:=0.15
+## Aria: a 24 m/s frena 1,6 m/s².
+const DRAG:=0.0028
+## Potenza per kg ricavata dalla velocità massima del gioco (24 m/s): POWER/24 = ROLL_RES + DRAG·24² → 42 W/kg
+## (~80 kW su un pick-up da ~1,9 t).
+const POWER:=42.0
+## Spunto in prima, limitato dalla coppia: 4 m/s² → 0-50 km/h in ~4 s.
+const LAUNCH:=4.0
+## Freno motore a gas chiuso con la marcia inserita.
+const ENGINE_BRAKE:=0.8
+## Cambi marcia (m/s) e tempo senza spinta a ogni cambio: si sentono nel motore e nello spunto.
+const SHIFTS:=[7.0,12.5,18.0]
+const SHIFT_TIME:=0.25
+const REVERSE_MAX:=8.0
+## Inerzia d'imbardata: la rotazione insegue lo sterzo in ~0,1 s.
+const YAW_LAG:=0.1
+## Rapidità con cui le gomme annullano lo scivolamento laterale (1/s), dentro il cerchio d'attrito.
+const SIDE_GRIP:=10.0
+## L'avantreno satura prima del retrotreno: in curva veloce si allarga (sottosterzo), non gira su sé stesso.
+const FRONT_LIMIT:=0.9
 ## Obiettivo gradini: cordoli, assi e soglie fino a 0,3 m si scavalcano (resta sotto il raggio ruota 0,42 m).
 const STEP:=0.3
+## Rete: chi siede al volante simula il 4×4 sul proprio processo e manda lo stato all'host (drive_state);
+## l'host lo valida e lo rilancia. Chi non guida lo disegna BUFFER_MS indietro, interpolando tra due stati.
+const BUFFER_MS:=100.0
 var campaign:Node3D
 var seats:Array=[0,0,0,0]
 var repaired:bool=false
@@ -26,9 +55,6 @@ var input_age:float=1
 var send_clock:float=0
 var server_position:=Vector3.ZERO
 var server_yaw:float=0
-## Rete: chi siede al volante simula il 4×4 sul proprio processo e manda lo stato all'host (drive_state);
-## l'host lo valida e lo rilancia. Chi non guida lo disegna BUFFER_MS indietro, interpolando tra due stati.
-const BUFFER_MS:=100.0
 ## Tutti i tempi sono "di simulazione" (somma dei passi fisici, ms): i fotogrammi a grappoli non falsano né
 ## l'interpolazione né il controllo di plausibilità. Tra due processi si passa con lo scarto medio di arrivo.
 var sim_ms:float=0
@@ -40,6 +66,12 @@ var driver_clock:float=1.0    # host: secondi dall'ultimo drive_state valido
 var driver_t:float=0          # host: tempo del conducente nell'ultimo drive_state
 var driver_offset:float=INF   # host: orologio dell'host - orologio del conducente
 var safe_position:=Vector3.ZERO
+var yaw_rate:float=0
+var gear:int=1
+var shift_left:float=0
+var last_motion:=Vector3.ZERO  # posizione e velocità del fotogramma prima: accelerazioni per le sospensioni
+var last_velocity:=Vector3.ZERO
+var climb:float=0              # velocità di salita a terra negli ultimi passi: al decollo da una rampa resta
 var visual:Node3D
 var steer_amount:float=0
 var last_seats:Array=[0,0,0,0]
@@ -50,7 +82,8 @@ var engine_sound:AudioStreamPlayer3D
 func build(owner_campaign:Node3D) -> void:
 	campaign=owner_campaign
 	collision_layer=8;collision_mask=1
-	floor_snap_length=1.5
+	# Aggancio al suolo corto: sulle creste il 4×4 resta giù, dal bordo di una rampa decolla.
+	floor_snap_length=0.6
 	# Scatola alzata a 0,32 m da terra: sotto, quattro raggi alle ruote fanno da "piedi" e scavalcano
 	# cordoli, assi e macerie fino a ~0,3 m. Prima la scatola toccava terra e ogni gradino da 1 cm era un muro.
 	var collider:=CollisionShape3D.new()
@@ -63,6 +96,12 @@ func build(owner_campaign:Node3D) -> void:
 		var foot:=CollisionShape3D.new();var ray:=SeparationRayShape3D.new();ray.length=STEP+0.03
 		var hub:=to_local(w.global_position)
 		foot.shape=ray;foot.position=Vector3(hub.x,STEP+0.03,hub.z);foot.rotation.x=PI/2;add_child(foot)
+	# Altri piedi sotto il centro e sotto i paraurti: su un dosso o in cima a una rampa, quando le ruote davanti sono
+	# già oltre, la scatola scavalca lo spigolo invece di urtarlo. Spingono solo verso l'alto: i muretti fermano ancora.
+	for z in [-1.7,0.0,1.7]:
+		for x in [-0.86,0.86]:
+			var pad:=CollisionShape3D.new();var pad_ray:=SeparationRayShape3D.new();pad_ray.length=STEP+0.03
+			pad.shape=pad_ray;pad.position=Vector3(x,STEP+0.03,z);pad.rotation.x=PI/2;add_child(pad)
 	exhaust=preload("res://ui/camp/camp_props.gd").smoke(self,Vector3(0.32,0.42,1.74),0.5,0.35,10)
 	exhaust.emitting=false
 	if DisplayServer.get_name()!="headless":
@@ -73,7 +112,7 @@ func build(owner_campaign:Node3D) -> void:
 func reset() -> void:
 	for peer in seats:
 		if peer: _release(peer)
-	seats=[0,0,0,0];last_seats=[0,0,0,0];repaired=false;speed=0;velocity=Vector3.ZERO
+	seats=[0,0,0,0];last_seats=[0,0,0,0];repaired=false;speed=0;velocity=Vector3.ZERO;yaw_rate=0
 	if visual: visual.update_state([false,false,false],0,false,false)
 	# Parcheggiato sul lato destro dell'ufficio dello sceriffo (guardandolo dalla strada), muso verso la strada.
 	position=Vector3(19.5,0.2,3.6);rotation.y=PI/2;server_position=position;safe_position=position;snaps.clear()
@@ -152,6 +191,7 @@ func _physics_process(delta:float) -> void:
 	if not campaign or not campaign.world.started: return
 	sim_ms+=delta*1000.0
 	visual.roll(speed*delta)
+	_body_motion(delta)
 	visual.settle(delta)
 	visual.steer(steer_amount*steer_angle()/0.55) # ranger_visual gira le ruote di amount × 0,55 rad: così mostrano l'angolo vero
 	visual.update_state(campaign.collected,campaign.stage,repaired,campaign.repairing_peer!=0)
@@ -162,7 +202,7 @@ func _physics_process(delta:float) -> void:
 	if engine_sound:
 		if repaired and seats[0]!=0:
 			if not engine_sound.playing: engine_sound.play()
-			engine_sound.pitch_scale=0.8+absf(speed)/18.0
+			engine_sound.pitch_scale=0.75+0.65*rpm()
 		elif engine_sound.playing: engine_sound.stop()
 	var local:=multiplayer.get_unique_id()
 	var input:=Input.get_vector("move_left","move_right","move_forward","move_back") if seats[0]==local and not campaign.world.ui_open else Vector2.ZERO
@@ -180,7 +220,8 @@ func _physics_process(delta:float) -> void:
 			# Guida l'host, nessuno, o l'ospite è caduto da 0,3 s: simula l'host (in folle se non c'è input).
 			if seats[0]==local: drive_input=input;input_age=0
 			input_age+=delta
-			_simulate(delta,drive_input if input_age<0.3 and seats[0]!=0 and repaired else Vector2.ZERO)
+			var driven:bool=input_age<0.3 and seats[0]!=0 and repaired
+			_simulate(delta,drive_input if driven else Vector2.ZERO,not driven)
 			server_position=position;server_yaw=rotation.y;server_t=sim_ms
 		send_clock+=delta
 		if send_clock>=0.05: send_clock=0;publish()
@@ -197,24 +238,102 @@ func _physics_process(delta:float) -> void:
 	_follow_turn(wrapf(rotation.y-previous_yaw,-PI,PI));_place_occupants()
 
 ## Il modello di guida: lo esegue chi ha il volante (host o ospite).
-func _simulate(delta:float,input:Vector2) -> void:
-	var target:float=-input.y*(24.0 if input.y<0 else 8.0)
-	# S mentre si va avanti (o W in retromarcia) frena davvero, poi fa partire la retro.
-	var braking:=input.y!=0 and absf(speed)>0.3 and signf(target)!=signf(speed)
-	speed=move_toward(speed,target,delta*(BRAKE if braking else 7.0 if input.y!=0 else 12.0))
+## park: nessuno guida (posto vuoto o conducente caduto): freno di stazionamento automatico al 75 %.
+func _simulate(delta:float,input:Vector2,park:bool=false) -> void:
+	var grounded:=is_on_floor()
+	var throttle:=-input.y
 	steer_amount=lerpf(steer_amount,-input.x,delta*8)
-	rotation.y+=speed/WHEELBASE*tan(steer_amount*steer_angle())*delta
-	var forward:Vector3=-global_basis.z
-	velocity.x=forward.x*speed;velocity.z=forward.z*speed
-	velocity.y=-1 if is_on_floor() else velocity.y-delta*24
+	var fwd:Vector3=-global_basis.z
+	var a:=0.0
+	if grounded:
+		var braking:=throttle!=0 and absf(speed)>0.3 and signf(throttle)!=signf(speed)
+		if braking: a=-signf(speed)*BRAKE
+		elif throttle>0: a=_engine(speed,delta)*throttle
+		elif throttle<0: a=-(LAUNCH*0.75 if speed>-REVERSE_MAX else 0.0)*-throttle
+		elif park and absf(speed)>0.05: a=-signf(speed)*BRAKE*0.75
+		elif absf(speed)>0.05: a=-signf(speed)*ENGINE_BRAKE
+		a-=signf(speed)*(ROLL_RES+DRAG*speed*speed)
+		# Pendenza: la parte del peso lungo il muso frena in salita e spinge in discesa.
+		var n:=get_floor_normal()
+		var weight:=Vector3.DOWN*G
+		a+=(weight-n*weight.dot(n)).dot(fwd)
+		var before:=speed
+		speed+=a*delta
+		if (braking or park) and signf(speed)!=signf(before): speed=0.0
+		# Fermi senza gas: freno di stazionamento (non scivola finché l'aderenza regge).
+		if throttle==0 and absf(speed)<0.5: speed=move_toward(speed,0.0,BRAKE*delta)
+		speed=maxf(speed,-REVERSE_MAX)
+	else:
+		speed-=signf(speed)*DRAG*speed*speed*delta
+	# Imbardata: sterzo a bicicletta, ma non oltre l'aderenza dell'avantreno; segue con un attimo d'inerzia.
+	var target:=yaw_rate
+	if grounded:
+		target=speed/WHEELBASE*tan(steer_amount*steer_angle())
+		var most:=FRONT_LIMIT*GRIP*G/maxf(absf(speed),0.1)
+		target=clampf(target,-most,most)
+	yaw_rate=lerpf(yaw_rate,target,1.0-exp(-delta/YAW_LAG))
+	rotation.y+=yaw_rate*delta
+	fwd=-global_basis.z
+	var right:Vector3=global_basis.x
+	# Le gomme riportano la velocità sul muso entro il cerchio d'attrito: frenando in curva si scivola un po'.
+	var flat:=Vector3(velocity.x,0,velocity.z)
+	var side:=flat.dot(right)
+	if grounded:
+		var budget:=sqrt(maxf(0.0,(GRIP*G)*(GRIP*G)-a*a))
+		side=move_toward(side,0.0,minf(budget,absf(side)*SIDE_GRIP)*delta)
+	var vy:=velocity.y
+	velocity=fwd*speed+right*side
+	velocity.y=-1.0 if grounded else vy-G*delta
 	move_and_slide()
-	if is_on_wall(): speed*=0.8
+	if grounded and not is_on_floor():
+		velocity.y=maxf(climb,get_real_velocity().y) # decollo: conserva la spinta della rampa
+	# Sul bordo le ruote dietro toccano ancora: si tiene la salita degli ultimi passi, che cala di 2 g.
+	climb=maxf(get_real_velocity().y,climb-2.0*G*delta) if is_on_floor() else 0.0
+	if is_on_wall():
+		# Urto: la parete toglie la parte di velocità contro di lei (move_and_slide), il resto striscia.
+		speed=Vector3(velocity.x,0,velocity.z).dot(fwd)
 	if position.y< -1:
 		position=Route.nearest_road(position)+Vector3.UP*0.2;speed=0;velocity=Vector3.ZERO
 		campaign.world.announce("Il 4×4 è stato recuperato sulla strada.",4)
 	# Ultima sicurezza ai limiti di route.gd: prima di arrivarci ci sono le pareti di roccia.
 	if not Route.inside(position): position=safe_position;speed=0;velocity=Vector3.ZERO
 	safe_position=position
+
+## Spinta del motore: coppia in prima, poi potenza costante; a ogni cambio marcia un attimo senza spinta.
+func _engine(v:float,delta:float) -> float:
+	# Si sale di marcia alla soglia e si scala solo 1,5 m/s sotto: durante il cambio la velocità cala e non deve ripartire.
+	if gear<=SHIFTS.size() and absf(v)>=SHIFTS[gear-1]: gear+=1;shift_left=SHIFT_TIME
+	elif gear>1 and absf(v)<SHIFTS[gear-2]-1.5: gear-=1
+	if shift_left>0.0:
+		shift_left-=delta
+		return 0.0
+	return minf(LAUNCH,POWER/maxf(v,1.0))
+
+func _gear_of(v:float) -> int:
+	var g:=1
+	for limit in SHIFTS:
+		if absf(v)>=limit: g+=1
+	return g
+
+## Giri motore 0–1 dentro la marcia (dente di sega a ogni cambio): pitch del suono uguale per tutti i giocatori.
+func rpm() -> float:
+	var g:=_gear_of(speed)
+	var low:float=0.0 if g==1 else SHIFTS[g-2]
+	var high:float=SHIFTS[g-1] if g<=SHIFTS.size() else 24.0
+	return clampf((absf(speed)-low)/(high-low),0.0,1.0)
+
+## Sospensioni: accelerazioni misurate sul moto del 4×4 (uguali per host, conducente e passeggeri, nessun dato in rete).
+func _body_motion(delta:float) -> void:
+	var v:=(global_position-last_motion)/maxf(delta,0.001)
+	if global_position.distance_to(last_motion)>5.0: v=last_velocity # salto di posizione (recupero, correzione)
+	var acc:=((v-last_velocity)/maxf(delta,0.001)).limit_length(3.0*G)
+	# Gradino o buca: le ruote salgono (scendono) di colpo, la carrozzeria per inerzia resta indietro e poi rimbalza.
+	var dy:=global_position.y-last_motion.y
+	if absf(dy)>0.03+Vector2(v.x,v.z).length()*delta*0.3 and absf(dy)<1.0: visual.bump(dy)
+	# Atterraggio: la velocità di caduta persa di colpo carica le molle.
+	if last_velocity.y< -2.0 and v.y-last_velocity.y>2.0: visual.land(v.y-last_velocity.y)
+	last_motion=global_position;last_velocity=v
+	visual.motion(delta,acc.dot(-global_basis.z),acc.dot(global_basis.x),acc.y)
 
 ## Posa al tempo t-BUFFER_MS (orologio dell'host) tra i due stati che lo circondano;
 ## oltre l'ultimo stato prosegue con la sua velocità per al massimo 100 ms.
@@ -270,7 +389,7 @@ func _track(offset:float,sample:float) -> float:
 
 @rpc("authority","call_remote","reliable",1)
 func correct(at:Vector3,yaw:float) -> void:
-	position=at;safe_position=at;rotation.y=yaw;speed=0;velocity=Vector3.ZERO
+	position=at;safe_position=at;rotation.y=yaw;speed=0;velocity=Vector3.ZERO;yaw_rate=0
 
 func publish() -> void:
 	if Session.online and multiplayer.is_server():

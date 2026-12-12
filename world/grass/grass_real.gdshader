@@ -4,10 +4,11 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 
-uniform vec3 root : source_color = vec3(0.10, 0.12, 0.04);
-uniform vec3 green : source_color = vec3(0.42, 0.52, 0.16);
-uniform vec3 yellow : source_color = vec3(0.72, 0.68, 0.26);
-uniform vec3 straw : source_color = vec3(0.80, 0.70, 0.42);
+// Verdi da bosco: più scuri e meno gialli di prima (era un prato di paglia chiaro).
+uniform vec3 root : source_color = vec3(0.05, 0.08, 0.03);
+uniform vec3 green : source_color = vec3(0.20, 0.33, 0.10);
+uniform vec3 yellow : source_color = vec3(0.36, 0.40, 0.14);
+uniform vec3 straw : source_color = vec3(0.52, 0.48, 0.26);
 // Quanta paglia c'è in questo strato (0 = verde, 1 = secco).
 uniform float dryness = 0.3;
 uniform vec2 wind_dir = vec2(0.8, 0.6);
@@ -30,7 +31,7 @@ void vertex() {
 	body = mix(body, straw, smoothstep(0.55, 0.95, dry));
 	body *= mix(0.85, 1.12, fract(COLOR.r * 7.3 + own));
 	tint = mix(root, body, smoothstep(0.0, 0.45, h));
-	tint = mix(tint, straw * 1.05, smoothstep(0.75, 1.0, h) * 0.35);
+	tint = mix(tint, yellow, smoothstep(0.75, 1.0, h) * 0.25);
 	// Normale arrotondata di traverso e piegata verso l'alto: luce morbida come su un filo vero.
 	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.45));
 }
@@ -38,7 +39,7 @@ void vertex() {
 void fragment() {
 	ALBEDO = tint;
 	// In controluce il filo si accende (tardo pomeriggio): luce che passa attraverso la foglia.
-	BACKLIGHT = tint * 0.55;
+	BACKLIGHT = tint * 0.35;
 	ROUGHNESS = 0.62;
 	SPECULAR = 0.3;
 	// Radice in ombra anche nelle zone illuminate.

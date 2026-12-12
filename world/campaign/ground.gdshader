@@ -52,8 +52,9 @@ void fragment() {
 			float bare = 1.0 - texture(grass_mask, muv).g;
 			// Sotto il prato il suolo ha i colori dell'erba (fresca nelle conche, secca a chiazze): da lontano il prato continua.
 			// Oliva e paglia come i ciuffi (grass_lowpoly.gdshader), non verde prato all'inglese.
-			vec3 meadow = mix(vec3(0.125, 0.140, 0.045), vec3(0.225, 0.220, 0.075), broad);
-			meadow = mix(meadow, vec3(0.280, 0.240, 0.100), smoothstep(0.50, 0.80, medium) * 0.5);
+			// Stessi verdi scuri dei fili (grass_real.gdshader): oltre l'ultimo ciuffo il prato non finisce.
+			vec3 meadow = mix(vec3(0.075, 0.115, 0.035), vec3(0.135, 0.185, 0.055), broad);
+			meadow = mix(meadow, vec3(0.190, 0.195, 0.075), smoothstep(0.55, 0.85, medium) * 0.4);
 			albedo = mix(albedo, meadow, (1.0 - bare) * 0.8);
 			// Terra battuta e fango scuro, come il piazzale del concept.
 			vec3 mud = mix(vec3(0.11, 0.075, 0.045), vec3(0.19, 0.13, 0.08), fine);
