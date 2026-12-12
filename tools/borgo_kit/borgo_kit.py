@@ -27,6 +27,9 @@ EXTRA = {
     'foam': (206, 190, 140),
     'plaster_ochre': (198, 164, 104), 'plaster_rose': (192, 146, 128), 'plaster_sage': (150, 160, 128),
     'shutter_green': (70, 104, 74), 'shutter_brown': (112, 74, 48), 'shutter_blue': (78, 104, 124),
+    # borgo medievale (ardesia e conci: 'slate*' e 'stone*' del kit)
+    'plaster_white': (226, 218, 198), 'timber': (150, 88, 46), 'timber_dark': (112, 64, 34),
+    'hay': (208, 178, 98), 'hay_dark': (170, 140, 72),
 }
 for _k, _v in EXTRA.items():
     if _k not in lib.PALETTE:
@@ -227,9 +230,8 @@ for i in range(6):
 B(k, 0, -0.065, -3, 3, -0.04, 0, 'wood_dark')
 
 
-def slope(k, z_eave, y_eave, z_ridge, y_ridge, x0, x1, cols, seed=0):
+def slope(k, z_eave, y_eave, z_ridge, y_ridge, x0, x1, cols, seed=0, n=6):
     """falda: lastre sovrapposte dalla gronda al colmo"""
-    n = 6
     for i in range(n):
         t0, t1 = i / n, (i + 1.15) / n
         za, ya = z_eave + (z_ridge - z_eave) * t0, y_eave + (y_ridge - y_eave) * t0
@@ -1146,6 +1148,311 @@ B(k, -1.7, 0.86, 0.12, 1.7, 0.95, 0.26, 'wood_dark')
 for sx in (-1, 1):
     B(k, sx * 1.7 - 0.05, 0.0, -0.28, sx * 1.7 + 0.05, 0.98, 0.26, 'wood_dark')
 B(k, -1.6, 0.1, 0.18, 1.6, 0.2, 0.22, 'wood_dark')
+
+# ============================================================== BORGO MEDIEVALE (graticcio, ardesia, carri)
+# Stesse misure e origini dei moduli in mattoni: borgo_build.gd li scambia con un dizionario (MEDIEVAL).
+PLINTH = 0.7
+RIDGE = 4.2                      # colmo del tetto ripido (Bld_Roof_01 arriva a 1.78)
+
+
+def timber_wall(name, hole=None, kind=None, seed=1, PLINTH=PLINTH):
+    """PLINTH = 0: piano di sopra (niente zoccolo di pietra, la radice poggia sulla trave del piano terra)"""
+    k = mk(name, seed)
+    r = k.rnd
+    holes = [hole] if hole else []
+    for (a, b, c, d) in rects(0, 3, 0, 3, holes):
+        B(k, a, c, -0.15, b, d, 0.12, 'plaster_borgo')                             # nucleo, intonaco dentro
+    for (a, b, c, d) in rects(0, 3, PLINTH, 2.86, holes):
+        B(k, a, c, 0.12, b, d, 0.14, 'plaster_white')                              # intonaco bianco fuori
+    # zoccolo: tre filari di conci con i giunti sfalsati
+    for (a, b, c, d) in rects(0, 3, 0, PLINTH, holes):
+        B(k, a, c, 0.12, b, d, 0.165, 'stone_dark')
+    for row in range(3):
+        y0 = row * PLINTH / 3
+        x = -0.3 * (row % 2)
+        while x < 3:
+            w = r.uniform(0.45, 0.8)
+            for (a, b, c, d) in rects(max(0.0, x) + 0.02, min(3.0, x + w) - 0.02, y0 + 0.02, y0 + PLINTH / 3 - 0.02, holes):
+                if b - a > 0.08:
+                    B(k, a, c, 0.16, b, d, r.uniform(0.19, 0.22), r.choice(['stone', 'stone_dark', 'stone_light', 'stone']))
+            x += w
+    # travi a vista: radice, corrente in cima, mezzi pali agli spigoli (due moduli vicini fanno un palo intero)
+    for (a, b, c, d) in rects(0, 3, PLINTH, PLINTH + 0.14, holes):
+        B(k, a, c, 0.12, b, d, 0.2, 'timber_dark')
+    B(k, 0, 2.84, -0.17, 3, 3.0, 0.2, 'timber_dark')
+    for x0, x1 in ((0.0, 0.11), (2.89, 3.0)):
+        B(k, x0, PLINTH, 0.12, x1, 2.84, 0.2, 'timber')
+    y_low = PLINTH + 0.14
+    if kind is None:
+        B(k, 1.44, y_low, 0.12, 1.56, 2.84, 0.2, 'timber')
+        B(k, 0.11, 1.78, 0.12, 2.89, 1.9, 0.19, 'timber')                          # corrente di mezzo
+        k.beam((0.11, y_low, 0.165), (1.44, 1.78, 0.165), 0.12, 0.05, 'timber_dark')
+        k.beam((2.89, y_low, 0.165), (1.56, 1.78, 0.165), 0.12, 0.05, 'timber_dark')
+        k.beam((0.11, 2.84, 0.165), (1.44, 1.9, 0.165), 0.12, 0.05, 'timber_dark')
+        k.beam((2.89, 2.84, 0.165), (1.56, 1.9, 0.165), 0.12, 0.05, 'timber_dark')
+    if kind == 'window':
+        x0, x1, y0, y1 = hole
+        for a, b in ((x0 - 0.12, x0), (x1, x1 + 0.12)):
+            B(k, a, y_low, 0.12, b, 2.84, 0.2, 'timber')                           # ritti del vano
+        B(k, x0, y0 - 0.12, 0.12, x1, y0, 0.24, 'timber_dark')                      # davanzale
+        B(k, x0, y1, 0.12, x1, y1 + 0.12, 0.2, 'timber_dark')                       # architrave
+        k.beam((0.11, y_low, 0.165), (x0 - 0.12, 1.95, 0.165), 0.12, 0.05, 'timber_dark')
+        k.beam((2.89, y_low, 0.165), (x1 + 0.12, 1.95, 0.165), 0.12, 0.05, 'timber_dark')
+        for a, b in ((x0, x0 + 0.06), (x1 - 0.06, x1)):
+            B(k, a, y0, -0.05, b, y1, 0.12, 'timber_dark')                          # telaio
+        B(k, x0, y0, -0.05, x1, y0 + 0.06, 0.12, 'timber_dark')
+        B(k, x0, y1 - 0.06, -0.05, x1, y1, 0.12, 'timber_dark')
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        B(k, mx - 0.03, y0, 0.0, mx + 0.03, y1, 0.06, 'timber_dark')                # croce
+        B(k, x0, my - 0.03, 0.0, x1, my + 0.03, 0.06, 'timber_dark')
+        B(k, x0, y0, 0.01, mx - 0.03, y1, 0.03, 'glass_dark')
+        B(k, mx + 0.03, y0, 0.01, x1, my - 0.03, 0.03, 'glass_dark')
+        B(k, mx + 0.03, my + 0.03, 0.01, x1 - 0.22, y1, 0.03, 'glass_dark')         # un vetro rotto
+        B(k, x0 + 0.1, y0 - 0.3, 0.2, x1 - 0.1, y0 - 0.12, 0.42, 'timber')          # cassetta dei fiori
+        B(k, x0 + 0.14, y0 - 0.14, 0.24, x1 - 0.14, y0 - 0.1, 0.38, 'wood_dark')
+    if kind == 'door':
+        x0, x1, y0, y1 = hole
+        for a, b in ((x0 - 0.12, x0), (x1, x1 + 0.12)):
+            B(k, a, 0, -0.17, b, 2.84, 0.21, 'timber')                             # stipiti fino a terra
+        B(k, x0 - 0.12, y1, -0.17, x1 + 0.12, y1 + 0.16, 0.22, 'timber_dark')       # architrave
+        B(k, x0, 0, -0.17, x1, 0.05, 0.24, 'stone')                                 # soglia
+        k.beam((0.11, y_low, 0.165), (x0 - 0.12, 2.0, 0.165), 0.12, 0.05, 'timber_dark')
+        k.beam((2.89, y_low, 0.165), (x1 + 0.12, 2.0, 0.165), 0.12, 0.05, 'timber_dark')
+    for i in range(2):                                                               # macchie d'umido sull'intonaco
+        sx = r.uniform(0.2, 2.4)
+        if hole and hole[0] - 0.5 < sx < hole[1]:
+            continue
+        B(k, sx, PLINTH + 0.14, 0.14, sx + r.uniform(0.2, 0.5), PLINTH + r.uniform(0.3, 0.6), 0.145, 'plaster')
+
+
+timber_wall('Bld_Wall_Timber_01', seed=81)
+timber_wall('Bld_Wall_Timber_Window_01', WIN, 'window', seed=82)
+timber_wall('Bld_Wall_Timber_Door_01', DOOR, 'door', seed=83)
+timber_wall('Bld_Wall_Timber_Upper_01', seed=84, PLINTH=0.0)
+timber_wall('Bld_Wall_Timber_Upper_Window_01', WIN, 'window', seed=85, PLINTH=0.0)
+
+
+def stone_wall(name, hole=None, kind=None, seed=1):
+    """piano terra di pietra: conci grandi e chiari a filari sfalsati, fughe scure, trave del solaio in cima"""
+    k = mk(name, seed)
+    r = k.rnd
+    holes = [hole] if hole else []
+    for (a, b, c, d) in rects(0, 3, 0, 2.84, holes):
+        B(k, a, c, -0.15, b, d, 0.12, 'plaster_borgo')
+        B(k, a, c, 0.12, b, d, 0.15, 'stone_dark')                                 # fughe
+    y, row = 0.0, 0
+    while y < 2.84:
+        h = min(r.uniform(0.34, 0.46), 2.84 - y)
+        x = -r.uniform(0.0, 0.5) if row % 2 else 0.0
+        while x < 3:
+            w = r.uniform(0.55, 0.95)
+            for (a, b, c, d) in rects(max(0.0, x) + 0.025, min(3.0, x + w) - 0.025, y + 0.025, y + h - 0.025, holes):
+                if b - a > 0.1 and d - c > 0.08:
+                    B(k, a, c, 0.15, b, d, 0.15 + r.uniform(0.05, 0.09), r.choice(['stone_light', 'stone_light', 'plaster', 'stone']))
+            x += w
+        y += h
+        row += 1
+    B(k, 0, 2.84, -0.17, 3, 3.0, 0.22, 'timber_dark')                                # trave del solaio
+    if kind == 'window':
+        x0, x1, y0, y1 = hole
+        for a, b in ((x0 - 0.1, x0), (x1, x1 + 0.1)):
+            B(k, a, y0 - 0.1, -0.15, b, y1 + 0.1, 0.22, 'timber')
+        B(k, x0 - 0.1, y1, -0.15, x1 + 0.1, y1 + 0.14, 0.24, 'timber_dark')
+        B(k, x0 - 0.15, y0 - 0.12, -0.15, x1 + 0.15, y0, 0.3, 'stone')                   # davanzale di pietra
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        B(k, mx - 0.03, y0, -0.02, mx + 0.03, y1, 0.04, 'timber_dark')
+        B(k, x0, my - 0.03, -0.02, x1, my + 0.03, 0.04, 'timber_dark')
+        B(k, x0, y0, -0.01, x1, y1, 0.01, 'glass_dark')
+        for sx, x in ((-1, x0 - 0.1), (1, x1 + 0.1)):                                    # scuri aperti
+            xa, xb = (x - 0.62, x) if sx < 0 else (x, x + 0.62)
+            B(k, xa, y0, 0.22, xb, y1, 0.26, 'timber')
+            for yy in (y0 + 0.2, y1 - 0.3):
+                B(k, xa + 0.04, yy, 0.26, xb - 0.04, yy + 0.08, 0.28, 'timber_dark')
+    if kind == 'door':
+        x0, x1, y0, y1 = hole
+        for a, b in ((x0 - 0.14, x0), (x1, x1 + 0.14)):
+            B(k, a, 0, -0.17, b, y1, 0.24, 'timber')
+        B(k, x0 - 0.2, y1, -0.17, x1 + 0.2, y1 + 0.2, 0.26, 'timber_dark')
+        B(k, x0, 0, -0.17, x1, 0.05, 0.26, 'stone')
+
+
+stone_wall('Bld_Wall_Stone_01', seed=86)
+stone_wall('Bld_Wall_Stone_Window_01', WIN, 'window', seed=87)
+stone_wall('Bld_Wall_Stone_Door_01', DOOR, 'door', seed=88)
+
+
+def path_slab(name, seed):
+    """lastra di pietra dei vialetti: poligono irregolare 0.5-0.8 m, spessa 0.1 (y -0.05..0.05)"""
+    k = mk(name, seed)
+    r = k.rnd
+    n = r.choice([5, 6, 6, 7])
+    rx, rz = r.uniform(0.28, 0.42), r.uniform(0.2, 0.3)
+    poly = []
+    for i in range(n):
+        a = 2 * math.pi * i / n + r.uniform(-0.2, 0.2)
+        f = r.uniform(0.85, 1.1)
+        poly.append((math.cos(a) * rx * f, math.sin(a) * rz * f))
+    k.prism(poly, -0.05, 0.05, r.choice(['stone', 'stone_dark', 'stone']), side_col='stone_dark')
+
+
+path_slab('Prop_Path_Slab_01', 97)
+path_slab('Prop_Path_Slab_02', 98)
+path_slab('Prop_Path_Slab_03', 99)
+
+# torre dell'acqua: quattro gambe di legno con le croci, serbatoio a doghe con i cerchi, tetto a cono. Origine a terra.
+k = mk('Prop_Water_Tower_01', 100)
+L4 = 1.6
+for sx in (-1, 1):
+    for sz in (-1, 1):
+        k.beam((sx * L4, 0.0, sz * L4), (sx * 1.15, 6.0, sz * 1.15), 0.2, 0.2, 'timber_dark', up=(1, 0, 0))
+        k.cbox((sx * L4, 0.1, sz * L4), (0.45, 0.2, 0.45), 'stone', ch=0.03)
+for y0, y1, f0, f1 in ((0.6, 3.2, L4, 1.37), (3.2, 5.8, 1.37, 1.15)):
+    for s in (-1, 1):
+        k.beam((-f0, y0, s * f0), (f1, y1, s * f1), 0.12, 0.08, 'timber', up=(0, 0, 1))
+        k.beam((s * f0, y0, -f0), (s * f1, y1, f1), 0.12, 0.08, 'timber', up=(1, 0, 0))
+B(k, -1.5, 6.0, -1.5, 1.5, 6.18, 1.5, 'timber_dark')                                       # impalcato
+k.cyl((0, 6.18, 0), (0, 8.6, 0), 1.35, 'timber', n=14)
+for y in (6.5, 7.4, 8.3):
+    k.cyl((0, y, 0), (0, y + 0.08, 0), 1.38, 'iron_dark', n=14)
+apex = k.vert((0, 9.7, 0))
+ring = [k.vert((math.cos(2 * math.pi * i / 14) * 1.55, 8.55, math.sin(2 * math.pi * i / 14) * 1.55)) for i in range(14)]
+for i in range(14):
+    k.face([ring[(i + 1) % 14], ring[i], apex], 'slate')
+k.beam((1.2, 6.18, 1.2), (1.2, 0.2, 1.6), 0.1, 0.05, 'timber_dark', up=(1, 0, 0))          # scala
+
+
+def steep_line(z):
+    """quota della falda di Bld_Roof_Steep_01 a una z locale del modulo"""
+    return -0.06 + (min(0.48 - z, z + 9.49) / 4.98) * (RIDGE + 0.06)
+
+
+SLATE = ['slate', 'slate_dark', 'slate', 'slate']
+k = mk('Bld_Roof_Steep_01', 85)
+slope(k, 0.48, -0.06, -4.5, RIDGE, -3.0, 0.0, SLATE, n=12)
+slope(k, -9.49, -0.06, -4.5, RIDGE, -3.0, 0.0, SLATE, n=12)
+B(k, -3.02, RIDGE - 0.06, -4.74, 0.02, RIDGE + 0.16, -4.26, 'slate_dark')       # colmo
+for z in (0.42, -9.43):
+    B(k, -3.0, -0.16, z - 0.06, 0.0, 0.06, z + 0.06, 'timber_dark')                 # tavola di gronda
+
+k = mk('Bld_Roof_Steep_Verge_01', 86)
+for z in (0.62, -9.62):
+    k.beam((0.035, steep_line(z) - 0.03, z), (0.035, RIDGE + 0.02, -4.5), 0.3, 0.07, 'timber_dark', up=(1, 0, 0))
+B(k, -0.01, RIDGE - 0.05, -4.66, 0.09, RIDGE + 0.4, -4.34, 'timber_dark')                # puntale
+
+k = mk('Bld_Roof_Steep_Truss_01', 87)
+k.beam((0, -0.45, 0.0), (0, RIDGE - 0.15, -4.5), 0.16, 0.18, 'timber_dark', up=(1, 0, 0))
+k.beam((0, RIDGE - 0.15, -4.5), (0, -0.45, -9.0), 0.16, 0.18, 'timber_dark', up=(1, 0, 0))
+k.beam((0, -0.4, 0.0), (0, -0.4, -9.0), 0.16, 0.16, 'timber', up=(1, 0, 0))
+k.beam((0, -0.4, -4.5), (0, RIDGE - 0.2, -4.5), 0.12, 0.12, 'timber', up=(1, 0, 0))
+k.beam((0, 1.7, -2.4), (0, 1.7, -6.6), 0.12, 0.12, 'timber', up=(1, 0, 0))             # catena alta
+
+# timpano a graticcio: origine al centro sopra il muro (x spessore ±0.17, z -4.5..4.5), sotto le falde ripide
+k = mk('Bld_Gable_Timber_01', 88)
+G_EAVE = steep_line(0.0) - 0.02
+k.prism_x([(0.0, 4.5), (G_EAVE, 4.5), (RIDGE - 0.08, 0.0), (G_EAVE, -4.5), (0.0, -4.5)], -0.17, 0.17, 'plaster_white')
+for s in (-1, 1):
+    x0, x1 = (0.17, 0.21) if s > 0 else (-0.21, -0.17)
+    B(k, x0, 0.0, -4.5, x1, 0.14, 4.5, 'timber_dark')                               # trave di base
+    for z in (-1.6, 1.6):
+        top = G_EAVE + (4.5 - abs(z)) / 4.5 * (RIDGE - 0.08 - G_EAVE) - 0.1
+        B(k, x0, 0.14, z - 0.06, x1, top, z + 0.06, 'timber')
+    B(k, x0, 0.14, -0.06, x1, RIDGE - 0.2, 0.06, 'timber')                          # monaco
+    B(k, x0, 1.7, -2.6, x1, 1.82, 2.6, 'timber_dark')                               # catena
+    k.beam(((x0 + x1) / 2, 0.14, -1.6), ((x0 + x1) / 2, 1.7, -0.06), 0.12, 0.04, 'timber_dark', up=(1, 0, 0))
+    k.beam(((x0 + x1) / 2, 0.14, 1.6), ((x0 + x1) / 2, 1.7, 0.06), 0.12, 0.04, 'timber_dark', up=(1, 0, 0))
+    B(k, x0, 2.2, -0.45, x1, 2.9, -0.12, 'glass_dark')                              # finestrella del sottotetto
+    B(k, x0, 2.2, 0.12, x1, 2.9, 0.45, 'glass_dark')
+
+# tettoia d'ardesia sopra la porta: origine sulla faccia del muro, alla cima dell'architrave
+k = mk('Bld_Door_Hood_Timber_01', 89)
+for s in (-1, 1):
+    k.push((s * 0.5, 0.34, 0.5), (0, 0, -s * 35))
+    k.box((0, 0, 0), (1.22, 0.07, 1.0), 'slate')
+    k.pop()
+    k.beam((s * 0.72, -0.55, 0.02), (s * 0.72, 0.12, 0.88), 0.08, 0.08, 'timber_dark', up=(1, 0, 0))
+B(k, -1.0, 0.0, 0.0, 1.0, 0.12, 0.08, 'timber_dark')
+
+# anta di legno (cardine sull'origine, verso -X), al posto di Bld_Metal_Door_01
+k = mk('Bld_Wood_Door_01', 90)
+for i in range(5):
+    B(k, -1.0 + i * 0.2 + 0.006, 0, -0.03, -0.8 + i * 0.2 - 0.006, 2.2, 0.03, k.rnd.choice(['timber', 'timber_dark', 'wood_light']))
+B(k, -1.0, 0, -0.025, 0, 2.2, 0.025, 'timber_dark')
+for y in (0.3, 1.8):
+    B(k, -0.95, y, 0.03, -0.05, y + 0.12, 0.06, 'timber_dark')
+k.beam((-0.88, 0.42, 0.045), (-0.12, 1.8, 0.045), 0.1, 0.03, 'timber_dark')
+for y in (0.33, 1.83):
+    B(k, -0.4, y, 0.06, -0.02, y + 0.06, 0.075, 'iron_dark')
+B(k, -0.92, 1.0, 0.03, -0.84, 1.12, 0.12, 'iron_dark')
+
+# portone del fienile: stessa origine della saracinesca (vano x 0..3, alto 2.3)
+k = mk('Bld_Barn_Gate_01', 91)
+for x0, x1 in ((0.0, 0.2), (2.8, 3.0)):
+    B(k, x0, 0.0, 0.12, x1, 2.5, 0.3, 'timber')
+B(k, -0.1, 2.3, 0.12, 3.1, 2.55, 0.32, 'timber_dark')
+for s, x in ((1, 0.2), (-1, 2.8)):
+    k.beam((x, 1.85, 0.25), (x + s * 0.45, 2.3, 0.25), 0.1, 0.06, 'timber_dark')
+B(k, 1.25, 2.55, 0.3, 1.75, 2.62, 0.34, 'iron_dark')
+
+# lanterna su palo di legno: origine a terra, braccio verso +Z
+k = mk('Prop_Lantern_Post_01', 92)
+k.cbox((0, 0.15, 0), (0.4, 0.3, 0.4), 'stone_dark', ch=0.04)
+B(k, -0.08, 0.3, -0.08, 0.08, 3.3, 0.08, 'timber_dark')
+B(k, -0.05, 3.05, -0.05, 0.05, 3.15, 0.8, 'timber_dark')
+k.beam((0, 2.6, 0.08), (0, 3.06, 0.5), 0.06, 0.06, 'timber_dark', up=(1, 0, 0))
+B(k, -0.01, 2.86, 0.67, 0.01, 3.05, 0.69, 'iron_dark')
+B(k, -0.13, 2.84, 0.55, 0.13, 2.88, 0.81, 'iron_dark')
+B(k, -0.11, 2.5, 0.57, 0.11, 2.84, 0.79, 'emit_yellow')
+for sx in (-1, 1):
+    for sz in (-1, 1):
+        B(k, sx * 0.12 - 0.015, 2.46, 0.68 + sz * 0.12 - 0.015, sx * 0.12 + 0.015, 2.86, 0.68 + sz * 0.12 + 0.015, 'iron_dark')
+B(k, -0.14, 2.44, 0.54, 0.14, 2.5, 0.82, 'iron_dark')
+
+
+def cart(name, hay, seed):
+    """carro di legno a due ruote: stanghe verso +Z, origine a terra al centro, lungo 4,4 m"""
+    k = mk(name, seed)
+    r = k.rnd
+    for i in range(7):
+        x = -0.7 + i * 0.2
+        B(k, x + 0.005, 0.78, -1.4, x + 0.195, 0.86, 1.2, r.choice(['timber', 'wood_light', 'timber_dark']))
+    for sx in (-1, 1):
+        B(k, sx * 0.72 - 0.05, 0.86, -1.4, sx * 0.72 + 0.05, 1.3, 1.2, 'timber')       # sponde
+        B(k, sx * 0.72 - 0.06, 1.28, -1.45, sx * 0.72 + 0.06, 1.36, 1.25, 'timber_dark')
+        for z in (-1.2, 0.0, 1.0):
+            B(k, sx * 0.72 - 0.06, 0.86, z - 0.05, sx * 0.72 + 0.06, 1.3, z + 0.05, 'timber_dark')
+        k.beam((sx * 0.45, 0.8, 1.1), (sx * 0.3, 0.12, 3.0), 0.09, 0.09, 'timber_dark')   # stanghe a terra
+        k.cyl((sx * 0.82, 0.58, -0.15), (sx * 0.98, 0.58, -0.15), 0.58, 'timber_dark', n=12)   # ruota
+        k.cyl((sx * 0.98, 0.58, -0.15), (sx * 1.04, 0.58, -0.15), 0.6, 'iron_dark', n=12)
+        k.cyl((sx * 0.75, 0.58, -0.15), (sx * 1.1, 0.58, -0.15), 0.12, 'timber', n=8)
+    B(k, -0.8, 0.52, -0.21, 0.8, 0.64, -0.09, 'timber_dark')                         # asse
+    B(k, -0.7, 0.86, -1.46, 0.7, 1.3, -1.36, 'timber')                               # sponda dietro
+    k.beam((0, 0.78, -1.3), (0, 0.0, -1.75), 0.1, 0.1, 'timber_dark', up=(1, 0, 0))   # puntello
+    if hay:
+        for i in range(5):
+            cz = -1.1 + i * 0.5
+            k.blob((r.uniform(-0.2, 0.2), 1.25, cz), (0.62, 0.42, 0.4), r.choice(['hay', 'hay_dark', 'hay']), r, n=7, rings=3, squash=1.0)
+    else:
+        k.cyl((0.25, 0.86, -0.8), (0.25, 1.56, -0.8), 0.28, 'timber', n=10)             # una botte e due sacchi
+        k.cyl((0.25, 1.1, -0.8), (0.25, 1.16, -0.8), 0.3, 'iron_dark', n=10)
+        k.blob((-0.35, 1.02, 0.3), (0.3, 0.18, 0.3), 'wood_raw', r, n=6, rings=2, squash=1.0)
+        k.blob((0.2, 1.0, 0.65), (0.28, 0.16, 0.28), 'wood_raw', r, n=6, rings=2, squash=1.0)
+
+
+cart('Borgo_Cart', False, 93)
+cart('Borgo_Cart_Hay', True, 94)
+
+k = mk('Prop_Barrel_Wood_01', 95)
+k.cyl((0, 0.0, 0), (0, 0.45, 0), 0.27, 'timber', n=10, r1=0.32)
+k.cyl((0, 0.45, 0), (0, 0.9, 0), 0.32, 'timber', n=10, r1=0.27)
+for y, rr in ((0.12, 0.29), (0.74, 0.3)):
+    k.cyl((0, y, 0), (0, y + 0.06, 0), rr + 0.015, 'iron_dark', n=10)
+B(k, -0.2, 0.9, -0.2, 0.2, 0.905, 0.2, 'timber_dark')
+
+k = mk('Prop_Hay_Bale_01', 96)
+k.cbox((0, 0.27, 0), (1.0, 0.54, 0.6), 'hay', ch=0.05)
+for x in (-0.25, 0.25):
+    B(k, x - 0.02, -0.002, -0.305, x + 0.02, 0.545, 0.305, 'hay_dark')
+
 
 # ============================================================== export
 for name, k in pieces.items():

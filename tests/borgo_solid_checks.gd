@@ -237,7 +237,7 @@ func _run() -> void:
 	# --- Inseguimento vero: un infetto dalla via entra in casa e nel campo profughi.
 	var house: Node3D = null
 	for c in geo.get_children():
-		if c.has_meta("door_x") and float(c.get_meta("door_x")) == 0.0 and c.find_child("*Brick_Door*", false, false):
+		if c.has_meta("door_x") and float(c.get_meta("door_x")) == 0.0 and (c.find_child("*Brick_Door*", false, false) or c.find_child("*Stone_Door*", false, false)):
 			house = c
 			break
 	# un infetto per ogni lato dell'accerchiamento (network_id % 5): tutti devono entrare
@@ -255,7 +255,7 @@ func _run() -> void:
 ## Pezzi della fase 2 (portici, comignoli con camino, pensiline, saracinesche, frontoni): solidi, fuori dai mobili,
 ## porte libere per la capsula del giocatore.
 func _identity(geo: Node3D, doors: int) -> void:
-	const SOLID := ["Porch", "Chimney", "Door_Canopy", "Roll_Shutter", "Shop_Front"]
+	const SOLID := ["Porch", "Chimney", "Door_Canopy", "Roll_Shutter", "Shop_Front", "Door_Hood", "Barn_Gate"]
 	var counts := {}
 	var loose := 0
 	var clash := 0
@@ -298,7 +298,10 @@ func _identity(geo: Node3D, doors: int) -> void:
 			var who: Object = instance_from_id(rest["collider_id"]) if rest.has("collider_id") else null
 			print("  porta chiusa per la capsula: ", h.name, " a ", 5.9 - 3.9 * hit[0], " contro ", who.get_parent().get_parent().name if who else "-", " ", h.to_local(rest.get("point", Vector3.ZERO)))
 	print("  pezzi nuovi: ", counts)
-	check(counts.get("Chimney", 0) > 5 and counts.get("Porch", 0) > 2 and counts.get("Door_Canopy", 0) > 5 and counts.get("Shop_Front", 0) == 8 and counts.get("Roll_Shutter", 0) > 0, "Pezzi nuovi presenti %s" % str(counts))
+	# borgo medievale: tettoie d'ardesia al posto delle pensiline, portone del fienile al posto della saracinesca, niente frontoni
+	var medieval: bool = geo.get_parent().get_parent().medieval      # Borgo -> BorgoNav -> villaggio
+	check(counts.get("Chimney", 0) > 5 and counts.get("Porch", 0) > 2 and counts.get("Door_Canopy", 0) + counts.get("Door_Hood", 0) > 5
+		and (medieval or counts.get("Shop_Front", 0) == 8) and counts.get("Roll_Shutter", 0) + counts.get("Barn_Gate", 0) > 0, "Pezzi nuovi presenti %s" % str(counts))
 	check(loose == 0, "Portici, comignoli, pensiline, saracinesche e frontoni solidi (%d senza collisione)" % loose)
 	check(clash == 0, "Portici e camini fuori da mobili e cassette (%d compenetrazioni)" % clash)
 	check(blocked == 0, "Capsula del giocatore libera in %d porte (%d chiuse)" % [doors, blocked])

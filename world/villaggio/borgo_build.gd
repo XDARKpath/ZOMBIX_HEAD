@@ -18,6 +18,45 @@ var mm_rows := {}                     # file -> Array[Transform3D] (erba, fiori,
 var perches: Array[Marker3D] = []          # tetti fuori dalla piazza (sputatori)
 var plaza_perches: Array[Marker3D] = []    # tetti dei negozi della piazza
 var fires: Array[OmniLight3D] = []
+## Borgo medievale (villaggio.gd lo accende): stessi moduli, ma a graticcio, ardesia e carri al posto di mattoni, lamiera e auto.
+var medieval := false
+const MEDIEVAL := {
+	"Bld_Wall_Brick_01": "Bld_Wall_Stone_01", "Bld_Wall_Brick_Window_01": "Bld_Wall_Stone_Window_01",
+	"Bld_Wall_Brick_Door_01": "Bld_Wall_Stone_Door_01", "Bld_Wall_Metal_01": "Bld_Wall_Stone_01",
+	"Bld_Wall_Metal_Window_01": "Bld_Wall_Stone_Window_01", "Bld_Roof_01": "Bld_Roof_Steep_01",
+	"Bld_Roof_Verge_01": "Bld_Roof_Steep_Verge_01", "Bld_Roof_Truss_01": "Bld_Roof_Steep_Truss_01",
+	"Bld_Door_Canopy_01": "Bld_Door_Hood_Timber_01", "Bld_Metal_Door_01": "Bld_Wood_Door_01",
+	"Bld_Roll_Shutter_01": "Bld_Barn_Gate_01", "Prop_Powerbox_01": "Prop_Barrel_Wood_01",
+	"Prop_GasCan_01": "Prop_Barrel_Wood_01", "Prop_PaintCan_01": "Prop_Hay_Bale_01",
+	"SM_Borgo_Car_Wreck.glb": "SM_Borgo_Cart.glb", "SM_Borgo_Car_Wreck_Red.glb": "SM_Borgo_Cart_Hay.glb",
+	"SM_Borgo_Car_Wreck_Burnt.glb": "SM_Borgo_Cart.glb", "SM_Borgo_Police_Wreck.glb": "SM_Borgo_Cart_Hay.glb",
+	"SM_Borgo_Truck_Wreck.glb": "SM_Borgo_Cart_Hay.glb",
+}
+const TIMBER := Color("704022")
+const UPPER := 3.0                    # piano di sopra a graticcio (solo medievale): il tetto sale di tanto
+const RIDGE_TOP := 4.36               # colmo del tetto ripido sopra il suo piano d'appoggio (kit: RIDGE 4.2 + colmo)
+
+
+## Nel borgo medievale niente tetti piatti: gli sputatori stanno a cavallo del colmo (stessa estrazione di _flat_roof).
+func _ridge_perches(h: Node3D, w: int, y: float, plaza: bool) -> void:
+	rng.randf()
+	_perch(h, Vector3(-w * 0.75, y + RIDGE_TOP, 0), plaza)
+	_perch(h, Vector3(w * 0.75, y + RIDGE_TOP, 0), plaza)
+
+
+## Piano di sopra a graticcio sopra il piano terra di pietra: solaio di legno e muri (finestre come sotto, sopra la porta pieno).
+## Non ci si sale: niente collisione, il tetto (che la ha) sta più in alto.
+func _upper(h: Node3D, w: int, y: float, door_i: int) -> void:
+	for x in range(w):
+		for z in range(3):
+			asset(h, "Bld_Floor_Ceiling_Wood_01", Vector3(-w * 1.5 + x * 3, y, 4.5 - z * 3), 0, false)
+	for i in range(w):
+		asset(h, "Bld_Wall_Timber_Upper_Window_01" if i % 2 else "Bld_Wall_Timber_Upper_01", Vector3(w * 1.5 - i * 3, y, -4.5), PI, false)
+		asset(h, "Bld_Wall_Timber_Upper_01" if i == door_i else "Bld_Wall_Timber_Upper_Window_01", Vector3(-w * 1.5 + i * 3, y, 4.5), 0, false)
+	for i in range(3):
+		var id := "Bld_Wall_Timber_Upper_Window_01" if i == 1 else "Bld_Wall_Timber_Upper_01"
+		asset(h, id, Vector3(-w * 1.5, y, -4.5 + i * 3), -PI / 2, false)
+		asset(h, id, Vector3(w * 1.5, y, 4.5 - i * 3), PI / 2, false)
 
 
 ## Mette a ogni pezzo la sua distanza di disegno: i pezzi piccoli spariscono prima dei muri.
@@ -62,7 +101,7 @@ func signboard(parent: Node3D, at: Vector3, text: String, width: float = 3.5, ya
 	parent.add_child(root)
 	root.position = at
 	root.rotation.y = yaw
-	box(root, Vector3.ZERO, Vector3(width, 0.7, 0.1), Color("263c3b"), false)
+	box(root, Vector3.ZERO, Vector3(width, 0.7, 0.1), Color("5a3a22") if medieval else Color("263c3b"), false)
 	var label := Label3D.new()
 	root.add_child(label)
 	label.text = text
@@ -99,7 +138,13 @@ func _roof(parent: Node3D, width: int, y: float) -> void:
 	for i in range(width): asset(parent, "Bld_Roof_01", Vector3(-width * 1.5 - EAVE + (i + 1) * 3 * sx, y, 4.5), 0, true, Vector3(sx, 1, 1))
 	asset(parent, "Bld_Roof_Verge_01", Vector3(width * 1.5 + EAVE, y, 4.5), 0, false)
 	asset(parent, "Bld_Roof_Verge_01", Vector3(-width * 1.5 - EAVE, y, -4.5), PI, false)
-	for z in [-4.5, 4.5]: box(parent, Vector3(0, y + 0.08, z), Vector3(width * 3, 0.3, 0.22), Color("403e34"))
+	for z in [-4.5, 4.5]: box(parent, Vector3(0, y + 0.08, z), Vector3(width * 3, 0.3, 0.22), TIMBER if medieval else Color("403e34"))
+	if medieval:
+		# timpani a graticcio sotto le falde ripide (pezzo del kit, con la sua collisione)
+		for x in [-width * 1.5, width * 1.5]:
+			asset(parent, "Bld_Roof_Truss_01", Vector3(x, y, 4.5), 0, false)
+			asset(parent, "Bld_Gable_Timber_01", Vector3(x, y, 0), 0, true)
+		return
 	for x in [-width * 1.5, width * 1.5]: asset(parent, "Bld_Roof_Truss_01", Vector3(x, y, 4.5), 0, false)
 	# Timpani: prisma spesso come il muro, con il bordo appena sotto le falde (misurate su Bld_Roof_01:
 	# la falda dietro è più alta di quella davanti), così da dentro non passa il cielo.
@@ -174,9 +219,12 @@ func _puddle_material(node: Node) -> void:
 		node.material_override = mat
 	for child in node.get_children(): _puddle_material(child)
 
+
+
 ## i moduli (muri, tetti, arredo...) vengono dal kit originale zx_borgo: vale anche per
 ## _floor/_walls/_roof ereditati da refuge_set.gd, che chiamano asset()
 func asset(parent: Node3D, id: String, at: Vector3, yaw: float = 0, solid: bool = true, scale_value: Vector3 = Vector3.ONE) -> Node3D:
+	if medieval: id = MEDIEVAL.get(id, id)
 	var path := BK + "SM_" + id + ".glb"
 	if not cache.has(path):
 		cache[path] = load(path)
@@ -201,6 +249,7 @@ func _node(parent: Node3D, at: Vector3, yaw: float = 0.0, label: String = "") ->
 
 
 func _glb(parent: Node3D, path: String, at: Vector3, yaw: float = 0.0, s: float = 1.0, solid: bool = true) -> Node3D:
+	if medieval and MEDIEVAL.has(path.get_file()): path = BK + MEDIEVAL[path.get_file()]
 	if not glb_cache.has(path):
 		glb_cache[path] = load(path)
 	var n: Node3D = glb_cache[path].instantiate()
@@ -402,6 +451,9 @@ func _junk(parent: Node3D, at: Vector3) -> void:
 
 func _pole(parent: Node3D, at: Vector3, yaw: float) -> Vector3:
 	# palo della luce in legno con traversa e isolatori; ritorna il punto dove attaccare i fili
+	if medieval:
+		rng.randf()                       # niente pali nel borgo medievale (stessa estrazione: la pianta non cambia)
+		return at + Vector3(0, 7.62, 0)
 	var g := _node(parent, at, yaw)
 	box(g, Vector3(0, 4.0, 0), Vector3(0.24, 8.0, 0.24), Color("4d3f2d"), true)
 	box(g, Vector3(0, 7.4, 0), Vector3(1.9, 0.16, 0.16), Color("4d3f2d"), false)
@@ -413,6 +465,7 @@ func _pole(parent: Node3D, at: Vector3, yaw: float) -> Vector3:
 
 
 func _wires(parent: Node3D, a: Vector3, b: Vector3) -> void:
+	if medieval: return
 	var side := (b - a).cross(Vector3.UP).normalized()
 	for k in [-0.8, 0.0, 0.8]:
 		var p0 = a + side * k
@@ -424,6 +477,11 @@ func _wires(parent: Node3D, a: Vector3, b: Vector3) -> void:
 
 func _streetlamp(parent: Node3D, at: Vector3, yaw: float) -> void:
 	var g := _node(parent, at, yaw)
+	if medieval:
+		asset(g, "Prop_Lantern_Post_01", Vector3.ZERO, 0, false)
+		box(g, Vector3(0, 1.6, 0), Vector3(0.16, 3.2, 0.16), Color.TRANSPARENT, true).visible = false
+		if rng.randf() < 0.25: g.rotation.z = rng.randf_range(-0.06, 0.06)
+		return
 	Props.cylinder(g, Vector3(0, 2.4, 0), 0.07, 4.8, Color("3e4644"), 0.5).create_convex_collision()
 	box(g, Vector3(0, 4.8, 0.45), Vector3(0.12, 0.1, 0.9), Color("3e4644"), false)
 	box(g, Vector3(0, 4.72, 0.85), Vector3(0.35, 0.12, 0.45), Color("2d3332"), false)
@@ -441,6 +499,10 @@ func _bench(parent: Node3D, at: Vector3, yaw: float) -> void:
 
 
 func _mailbox(parent: Node3D, at: Vector3, yaw: float) -> void:
+	if medieval:
+		rng.randf()                       # stessa estrazione del colore della cassetta
+		asset(parent, "Prop_Barrel_Wood_01", at + Vector3(0.3, 0, 0), yaw, true)   # botte al posto della cassetta, fuori dal portico
+		return
 	var g := _node(parent, at, yaw)
 	box(g, Vector3(0, 0.55, 0), Vector3(0.08, 1.1, 0.08), Color("4b4134"), true)
 	box(g, Vector3(0, 1.18, 0), Vector3(0.28, 0.24, 0.45), Color("a03a2c" if rng.randf() < 0.5 else "4f6a6a"), false)
@@ -466,12 +528,21 @@ func _flat_roof(h: Node3D, w: int, y: float, plaza: bool) -> void:
 	var sz := 9.38 / 3.39
 	asset(h, "Bld_Roof_Flat_Closed_01", Vector3(-w * 1.5 - 0.19 + 0.19 * sx, y, 4.69 - 0.2 * sz), 0, true, Vector3(sx, 1, sz))
 	var top := y + 0.22
-	var c := Color("5d5f55")
+	var c := Color("8e8a80") if medieval else Color("5d5f55")
+	if medieval:
+		# terrazza: parapetto di pietra con il corrimano di legno e i ritti (niente merli: non è un castello)
+		var rail := Color("6a3d20")
+		for z in [4.6, -4.6]:
+			box(h, Vector3(0, top + 0.66, z), Vector3(w * 3 + 0.4, 0.12, 0.32), rail, false)
+			for i in w * 2 + 1:
+				box(h, Vector3(-w * 1.5 + i * 1.5, top + 0.75, z), Vector3(0.16, 0.3, 0.16), rail, false)
+		for side in [-1, 1]:
+			box(h, Vector3(side * (w * 1.5 + 0.02), top + 0.66, 0), Vector3(0.32, 0.12, 9.4), rail, false)
 	box(h, Vector3(0, top + 0.3, 4.6), Vector3(w * 3 + 0.3, 0.6, 0.25), c, true)
 	box(h, Vector3(0, top + 0.3, -4.6), Vector3(w * 3 + 0.3, 0.6, 0.25), c, true)
 	for s in [-1, 1]:
 		box(h, Vector3(s * (w * 1.5 + 0.02), top + 0.3, 0), Vector3(0.25, 0.6, 9.3), c, true)
-	asset(h, "Prop_Warehouse_Venting_01", Vector3(1.5, top + 0.66, -2.5), 0, false)   # la mesh scende a -0.66
+	if not medieval: asset(h, "Prop_Warehouse_Venting_01", Vector3(1.5, top + 0.66, -2.5), 0, false)   # la mesh scende a -0.66
 	if rng.randf() < 0.6:
 		asset(h, "Prop_Powerbox_01", Vector3(-w * 1.5 + 1.2, top, -3.0), 0, true)
 	_perch(h, Vector3(-w * 0.75, top + 0.1, 1.5), plaza)
@@ -580,7 +651,7 @@ func _home(at: Vector3, yaw: float, w: int, style: int, shutter := "") -> void:
 		var x0 := -w * 1.5 + i * 3
 		if i == door_i:
 			if metal:
-				box(h, Vector3(x0 + 1.5, 2.3 + (3 * hs - 2.3) * 0.5, 4.5), Vector3(3, 3 * hs - 2.3, 0.22), Color("4c5d5b"), true)
+				box(h, Vector3(x0 + 1.5, 2.3 + (3 * hs - 2.3) * 0.5, 4.5), Vector3(3, 3 * hs - 2.3, 0.22), Color("e2dac6") if medieval else Color("4c5d5b"), true)
 				if w >= 4:
 					# officina: saracinesca alzata, portone aperto. Il nome tiene lontana la scatola di solid_props.box_loose_props
 					# (a metà del pezzo non c'è niente: la scatola chiuderebbe il portone; la collisione è già la sua)
@@ -591,6 +662,10 @@ func _home(at: Vector3, yaw: float, w: int, style: int, shutter := "") -> void:
 				asset(h, "Bld_Wall_Brick_Door_01", Vector3(x0, 0, 4.5), 0, true, Vector3(1, hs, 1))
 		else:
 			asset(h, "Bld_Wall_Metal_Window_01" if metal else "Bld_Wall_Brick_Window_01", Vector3(x0, 0, 4.5), 0, true, Vector3(1, hs, 1))
+	var top := 3 * hs
+	if medieval and style != 4:
+		_upper(h, w, top, door_i)
+		top += UPPER
 	if style == 4:
 		# casa bruciata: il tetto è crollato, restano le capriate annerite, fuliggine sui muri, brace dentro
 		for i in w + 1:
@@ -608,21 +683,25 @@ func _home(at: Vector3, yaw: float, w: int, style: int, shutter := "") -> void:
 		if rng.randf() < 0.6:
 			_fire(h, Vector3(rng.randf_range(-w, w), 0.08, rng.randf_range(-2, 1)))
 	elif style == 1:
-		_flat_roof(h, w, 3 * hs, false)
+		if medieval:
+			_roof(h, w, top + 0.05)
+			_ridge_perches(h, w, top + 0.05, false)
+		else:
+			_flat_roof(h, w, top, false)
 	else:
-		_roof(h, w, 3 * hs + 0.05)
+		_roof(h, w, top + 0.05)
 		if rng.randf() < 0.6:
 			# comignolo: canna fumaria dal pavimento contro il muro di sinistra fino a 1 m sopra la falda,
 			# in casa con il camino (la falda è più sottile della pendenza: una base sospesa si vedeva da dentro)
-			var top := 3 * hs + 0.05 + 2.3
-			asset(h, "Bld_Chimney_01", Vector3(-w * 1.5 + 0.52, 0.08, -1.8), 0, true, Vector3(1, (top - 0.08) / 5.27, 1))
+			var chimney := top + 0.05 + (3.6 if medieval else 2.3)      # sopra la falda (ripida nel medievale): ~1 m oltre il tetto
+			asset(h, "Bld_Chimney_01", Vector3(-w * 1.5 + 0.52, 0.08, -1.8), 0, true, Vector3(1, (chimney - 0.08) / 5.27, 1))
 	var door_x := -w * 1.5 + door_i * 3 + 1.5
 	# Rampa di fase 2 anche nelle case: con rampe più lunghe o più alte davanti alla porta (provate 7.4, 6.4, tagliate alla
 	# soglia o fino al pavimento) gli infetti mancavano la porta in 1-3 inseguimenti su 5 (borgo_solid_checks). Resta da capire perché.
 	_entry_ramp(h, 2.2, door_x)
 	h.set_meta("door_x", door_x)                 # per i controlli di navigazione (tests/borgo_solid_checks.gd)
 	if metal:
-		box(h, Vector3(door_x, 0.015, 6.4), Vector3(4.2, 0.03, 3.4), Color("6f706a"), false)   # piazzale cementato dell'officina
+		box(h, Vector3(door_x, 0.015, 6.4), Vector3(4.2, 0.03, 3.4), Color("6b5a41") if medieval else Color("6f706a"), false)   # piazzale (aia di terra nel borgo medievale)
 	else:
 		asset(h, "Bld_Step_01", Vector3(door_x, -0.07, 4.69), 0, false)          # gradino abbassato sulla rampa (la rampa resta la collisione): il piede non ci affonda
 		# portico con due pali solo su alcune case basse da 3 moduli, le altre una pensilina (le tende sono dei negozi)
@@ -632,7 +711,7 @@ func _home(at: Vector3, yaw: float, w: int, style: int, shutter := "") -> void:
 			var hood := asset(h, "Bld_Door_Canopy_01", Vector3(door_x, 2.5 * hs + 0.02, 4.69), 0, true)
 			if style == 4: _char(hood)
 	var boarded: Array = _boarded(h, w, door_i) if rng.randf() < 0.6 else []
-	if shutter != "" and not metal and style != 4:
+	if shutter != "" and not metal and style != 4 and not medieval:      # le finestre di pietra hanno già gli scuri
 		for i in w:
 			if i != door_i and not i in boarded:
 				asset(h, "Bld_Shutters_%s_01" % shutter, Vector3(-w * 1.5 + i * 3, 0, 4.5), 0, false, Vector3(1, hs, 1))
