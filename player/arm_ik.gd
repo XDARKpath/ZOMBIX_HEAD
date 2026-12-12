@@ -23,7 +23,7 @@ static func straight_pole(sk: Skeleton3D, up: int, lo: int, ha: int, wrist: Vect
 	var start := sk.get_bone_global_pose(up).origin
 	var dir := (wrist - start).normalized()
 	var want := (elbow - start) - dir * (elbow - start).dot(dir)
-	return want.normalized() + usual.normalized() * 0.15 if want.length() > 0.001 else usual
+	return want.normalized() + usual.normalized() * 0.05 if want.length() > 0.001 else usual
 
 
 ## Rotazioni locali [braccio, avambraccio, mano] che portano il polso in `wrist` con la mano orientata `hand`.

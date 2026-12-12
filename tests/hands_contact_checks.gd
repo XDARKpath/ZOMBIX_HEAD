@@ -172,6 +172,7 @@ func _fp_left_error(fa: Node) -> float:
 	if grip.is_empty() or fa._inter != "": return -1.0
 	var sk: Skeleton3D = fa.skeleton
 	var w: Transform3D = sk.get_bone_global_pose(sk.find_bone("weapon_r"))
-	var sh: Vector3 = sk.get_bone_global_pose(sk.find_bone("upperarm_l")).origin
-	var want: Array = TM.fist_for(w, grip, "l", sh, Vector3.UP, 0.078, 0.029, 99.0, fa._motion.left_shift, fa._motion.edge_w)
-	return sk.get_bone_global_pose(sk.find_bone("hand_l")).origin.distance_to(want[0]) * 100.0
+	# Centro del pugno chiuso (misure della mano del rig) contro il punto d'appoggio sul manico: vale comunque sia girata la mano.
+	var hand: Transform3D = sk.get_bone_global_pose(sk.find_bone("hand_l"))
+	var fist: Vector3 = hand * Vector3(0, 0.078, -0.029)
+	return fist.distance_to(w * ((grip.c as Vector3) + fa._motion.left_shift)) * 100.0

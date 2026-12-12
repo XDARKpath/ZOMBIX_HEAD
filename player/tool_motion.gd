@@ -467,7 +467,7 @@ func grip(side: String) -> Dictionary:
 		if side == "r": return right
 		if h.lk == "wrap":
 			# Niente astina: la sinistra chiude da sotto e da sinistra le dita della destra e la parte libera dell'impugnatura.
-			return {"c": right.c + Vector3(-0.017, 0.006, -0.03), "t": right.t, "f": right.f}
+			return {"c": right.c + Vector3(-0.017, 0.006, -0.03), "t": right.t, "f": (right.f as Vector3) + Vector3(0.12, 0, 0)}
 		# Palmo sotto la superficie, dita che salgono sul fianco destro. Pompa e leva spostano l'appoggio (left_shift).
 		return {"c": to_hand(h.l) + Vector3(0, 0, -PALM_DEPTH), "t": Vector3(0, 1, 0), "f": Vector3(1, 0, 0.6)}
 	if side == "r":
