@@ -1,5 +1,5 @@
 extends SceneTree
-# Gli infetti arrivano sempre: muretto da scavalcare, muro alto da aggirare, trappola a U, bosco fitto, scalino, tronco addosso.
+# Gli infetti arrivano sempre: muretto da scavalcare, muro alto da aggirare, trappola a U, bosco fitto, scalino, gradino basso, bacheca, tronco addosso.
 #   godot --path . --headless --fixed-fps 60 -s res://tests/zombie_path.gd
 var world: Node3D
 var fails := 0
@@ -57,6 +57,8 @@ func scene(name: String) -> void:
 			wall(Vector3(12, 0.5, 0.8), Vector3(0, 0, -4))
 			wall(Vector3(12, 1.0, 0.8), Vector3(0, 0, -6))
 			wall(Vector3(12, 0.5, 0.8), Vector3(0, 0, -8))
+		"gradino": wall(Vector3(12, 0.21, 3), Vector3(0, 0, -6))            # più basso dei raggi che cercano gli ostacoli
+		"bacheca": wall(Vector3(4, 1, 0.06), Vector3(0, 1.05, -6))          # pannello sui pali: il raggio basso ci passa sotto
 		"casse":
 			for i in 7: wall(Vector3(1.2, 0.9, 1.2), Vector3(-6 + i * 2.0, 0, -6))
 
@@ -86,7 +88,7 @@ func _run() -> void:
 	p.global_position = AT + Vector3(0, 0.1, 0)
 	Engine.physics_ticks_per_second = 60
 	Engine.time_scale = 6.0
-	for name in ["muretto", "scalini", "bosco", "muro_alto", "muro_lungo", "trappola_u"]:
+	for name in ["muretto", "scalini", "bosco", "muro_alto", "muro_lungo", "trappola_u", "gradino", "bacheca"]:
 		scene(name)
 		await physics_frame
 		await physics_frame

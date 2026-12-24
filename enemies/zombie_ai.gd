@@ -400,6 +400,10 @@ func _physics_process(delta: float) -> void:
 		elif has_method("move_factor"): speed *= call("move_factor")   # zoppia (lesioni, pacchetto B)
 		var direction := Vector3.ZERO
 		if NavigationServer3D.map_get_iteration_id(get_world_3d().navigation_map)>0 and not agent.is_navigation_finished() and (state != State.CHASE or agent.is_target_reachable()):
+			# L'agente misura il punto in 3D: a quota diversa dal suolo non risultava mai raggiunto e lo zombie ci tremava sopra.
+			var path := agent.get_current_navigation_path()
+			var i := agent.get_current_navigation_path_index()
+			if i < path.size(): agent.path_desired_distance = Vector2(0.2, path[i].y - agent.path_height_offset - global_position.y).length()
 			direction = agent.get_next_path_position()-global_position
 			direction.y = 0
 			direction = direction.normalized()
@@ -737,6 +741,15 @@ func _look_ahead(wanted: Vector3) -> void:
 	var reach: float = radius + 0.75
 	var at := global_position
 	var side_step := wanted.cross(Vector3.UP).normalized() * radius
+	# Gradino sotto il ginocchio (cordolo, basamento): i raggi ci passano sopra, il corpo ci si ferma. Sale del minimo che basta.
+	var going: Vector3 = _heading if _detour_side != 0.0 else wanted
+	if is_on_floor() and _against(going):
+		for lift in [0.15, 0.25, 0.35]:
+			if not test_move(global_transform.translated(Vector3.UP * float(lift)), going * 0.3):
+				_climb_top = at.y + float(lift)
+				_climb_left = 0.7
+				_climb_dir = going
+				return
 	# Tre raggi larghi quanto il corpo. Mentre gira attorno guarda più lontano: smette solo se la via è davvero libera.
 	var length: float = reach + (2.2 if _detour_side != 0.0 else 0.0)
 	var knee := {}
@@ -748,14 +761,14 @@ func _look_ahead(wanted: Vector3) -> void:
 	if _detour_side != 0.0:
 		# Mano sul muro: si molla solo con la via libera e più vicini di quando si è cominciato a girare.
 		_detour_time += 0.12
-		if knee.is_empty() and (far_from < _detour_start - 0.4 or not is_instance_valid(target) or _detour_time > 30.0):
+		if knee.is_empty() and not _against(wanted) and (far_from < _detour_start - 0.4 or not is_instance_valid(target) or _detour_time > 30.0):
 			_detour_side = 0.0
 		else:
-			_hand_on_wall(at, reach, radius)
+			_hand_on_wall(at, wanted, reach, radius)
 		return
-	if knee.is_empty(): return
+	if knee.is_empty() and not _against(wanted): return
 	# Quanto è alto? Si guarda dall'alto poco oltre il punto toccato.
-	if (knee.position as Vector3).distance_to(at) < reach + 0.4:
+	if not knee.is_empty() and (knee.position as Vector3).distance_to(at) < reach + 0.4:
 		var past: Vector3 = (knee.position as Vector3) + wanted * 0.3
 		var over := _hit_at(past + Vector3.UP * (float(size[1]) + 1.2), Vector3(past.x, at.y - 0.3, past.z))
 		if not over.is_empty():
@@ -787,14 +800,26 @@ func _look_ahead(wanted: Vector3) -> void:
 
 
 ## Segue il contorno: prova prima verso il muro, poi via via più lontano. Funziona anche negli ostacoli a U.
-func _hand_on_wall(at: Vector3, reach: float, radius: float) -> void:
-	for a in [-1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]:
+func _hand_on_wall(at: Vector3, wanted: Vector3, reach: float, radius: float) -> void:
+	var turns := [-1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
+	# Nessun muro a portata da quel lato: si va verso la meta finché non lo si tocca, se no gira in tondo sul posto.
+	if [-1.0, -1.5, -2.0, -2.5, -3.0].all(func(a: float) -> bool: return _free_way(at, _heading.rotated(Vector3.UP, _detour_side * a), reach + 0.3, radius * 0.9)):
+		_heading = wanted
+		turns = turns.slice(2)
+	for a in turns:
 		var way: Vector3 = _heading.rotated(Vector3.UP, _detour_side * float(a))
 		if _free_way(at, way, reach + 0.3, radius * 0.9):
 			_heading = way.normalized()
 			return
 
+
+## Il corpo spinge contro qualcosa che il raggio alle ginocchia può non vedere: bacheca sui pali, stanga di un carro, cordolo.
+func _against(way: Vector3) -> bool:
+	return is_on_wall() and get_wall_normal().dot(way) < -0.3
+
+
 func _free_way(at: Vector3, way: Vector3, length: float, radius: float) -> bool:
+	if _against(way): return false
 	var side_step := way.cross(Vector3.UP).normalized() * radius
 	for offset in [Vector3.ZERO, side_step, -side_step]:
 		if not _hit_at(at + Vector3.UP * 0.35 + offset, at + Vector3.UP * 0.35 + offset + way * length).is_empty(): return false
